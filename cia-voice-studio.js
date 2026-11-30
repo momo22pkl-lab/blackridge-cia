@@ -230,19 +230,38 @@ function createCiaVoiceStudioService(options = {}) {
   const previewMetadataCache = new Map();
 
   function getStatus() {
-    const presets = Object.entries(VOICE_PRESETS).map(([id, preset]) => ({
-      id,
-      label: preset.label,
-      description: preset.description,
-      available: Boolean(String(env[preset.env] || '').trim())
-    }));
+    const presets = Object.entries(VOICE_PRESETS).map(([id, preset]) => {
+      const apiKeyEnv = apiKeyEnvForPreset(id);
+      return {
+        id,
+        label: preset.label,
+        description: preset.description,
+        available: Boolean(String(env[preset.env] || '').trim()),
+        credentialReady: Boolean(String(env[apiKeyEnv] || '').trim()),
+        apiKeyEnv
+      };
+    });
+    const voiceReady = presets.some((preset) => preset.available && preset.credentialReady);
+    const primaryKeyReady = Boolean(String(env.ELEVENLABS_API_KEY || '').trim());
     return {
-      voiceReady: Boolean(String(env.ELEVENLABS_API_KEY || '').trim()) && presets.some((preset) => preset.available),
-      translationReady: Boolean(String(env.ELEVENLABS_API_KEY || '').trim()) &&
-        Boolean(String(env.OPENAI_API_KEY || '').trim()) && presets.some((preset) => preset.available),
+      voiceReady,
+      translationReady: primaryKeyReady && Boolean(String(env.OPENAI_API_KEY || '').trim()) && voiceReady,
       scriptReady: Boolean(String(env.OPENAI_API_KEY || '').trim()),
       presets
     };
+  }
+
+  function apiKeyEnvForPreset(presetId) {
+    return presetId === 'professional' ? 'ELEVENLABS_API_KEY_SECONDARY' : 'ELEVENLABS_API_KEY';
+  }
+
+  function requireApiKey(presetId) {
+    const apiKeyEnv = apiKeyEnvForPreset(presetId);
+    const apiKey = String(env[apiKeyEnv] || '').trim();
+    if (!apiKey) {
+      throw new VoiceStudioError('API_KEY_MISSING', 'مفتاح ElevenLabs المطلوب (' + apiKeyEnv + ') غير مهيأ على الخادم.');
+    }
+    return apiKey;
   }
 
   function requireVoiceId(presetId) {
@@ -250,9 +269,6 @@ function createCiaVoiceStudioService(options = {}) {
     const voiceId = preset ? String(env[preset.env] || '').trim() : '';
     if (!preset || !voiceId) {
       throw new VoiceStudioError('PRESET_UNAVAILABLE', 'الصوت المختار غير مهيأ في إعدادات الخادم.');
-    }
-    if (!String(env.ELEVENLABS_API_KEY || '').trim()) {
-      throw new VoiceStudioError('SERVICE_UNAVAILABLE', 'خدمة الصوت غير مهيأة بعد.');
     }
     return voiceId;
   }
@@ -298,7 +314,7 @@ function createCiaVoiceStudioService(options = {}) {
     return '';
   }
 
-  async function providerFetch(url, init, provider) {
+  async function providerFetch(url, init, provider, options = {}) {
     if (typeof fetchImpl !== 'function') throw new VoiceStudioError('SERVICE_UNAVAILABLE', 'خدمة المعالجة غير متاحة على الخادم.');
     let response;
     try {
@@ -317,9 +333,25 @@ function createCiaVoiceStudioService(options = {}) {
       }
       const httpStatus = Number.isInteger(response.status) ? response.status : 0;
       const diagnostic = [httpStatus > 0 ? 'HTTP ' + httpStatus : '', providerCode].filter(Boolean).join(': ');
+      const safeDiagnostic = diagnostic ? ' (' + diagnostic + ')' : '';
+      if (provider === 'ElevenLabs') {
+        const apiKeyEnv = String(options && options.apiKeyEnv || '');
+        if (httpStatus === 401) {
+          throw new VoiceStudioError('ELEVENLABS_AUTH_FAILED', 'فشل التحقق من مفتاح مصادقة ElevenLabs' + (apiKeyEnv ? ' (' + apiKeyEnv + ')' : '') + '. تحقق من المفتاح المهيأ للحساب الصحيح.' + safeDiagnostic);
+        }
+        if (httpStatus === 403) {
+          throw new VoiceStudioError('ELEVENLABS_VOICE_FORBIDDEN', 'رفضت ElevenLabs صلاحية الوصول. تحقق من أن الحساب المرتبط بالمفتاح يملك إذناً لاستخدام Voice ID المحدد.' + safeDiagnostic);
+        }
+        if (httpStatus === 404) {
+          throw new VoiceStudioError('ELEVENLABS_VOICE_NOT_FOUND', 'لم يُعثر على الصوت المطلوب أو لا يملك هذا الحساب صلاحية الوصول إليه.' + safeDiagnostic);
+        }
+        if (httpStatus === 400 || httpStatus === 422) {
+          throw new VoiceStudioError('ELEVENLABS_REQUEST_INVALID', 'رفضت ElevenLabs إعدادات الطلب أو صيغة النص/الصوت. تحقق من المدخلات وإعدادات الطلب.' + safeDiagnostic);
+        }
+      }
       throw new VoiceStudioError(
         'UPSTREAM_FAILED',
-        'رفض ' + provider + ' الطلب' + (diagnostic ? ' (' + diagnostic + ')' : '') + '. راجع إعدادات المزود أو صيغة الملف.'
+        'رفض ' + provider + ' الطلب' + safeDiagnostic + '. راجع إعدادات المزود أو صيغة الملف.'
       );
     }
     return response;
@@ -372,11 +404,13 @@ function createCiaVoiceStudioService(options = {}) {
     const language = cleanLanguage(sourceLanguage, true);
     if (!language) throw new VoiceStudioError('INVALID_LANGUAGE', 'لغة الإدخال غير مدعومة.');
     if (language !== 'auto') form.append('language_code', language);
+    const apiKeyEnv = apiKeyEnvForPreset('obsidian');
+    const apiKey = requireApiKey('obsidian');
     const response = await providerFetch('https://api.elevenlabs.io/v1/speech-to-text', {
       method: 'POST',
-      headers: { 'xi-api-key': String(env.ELEVENLABS_API_KEY || '').trim() },
+      headers: { 'xi-api-key': apiKey },
       body: form
-    }, 'ElevenLabs');
+    }, 'ElevenLabs', { apiKeyEnv });
     let data;
     try {
       data = await response.json();
@@ -496,15 +530,18 @@ function createCiaVoiceStudioService(options = {}) {
   async function getVoicePreview(presetId) {
     const selectedPreset = String(presetId || '');
     const voiceId = requireVoiceId(selectedPreset);
+    const apiKeyEnv = apiKeyEnvForPreset(selectedPreset);
+    const apiKey = requireApiKey(selectedPreset);
     let cached = previewMetadataCache.get(selectedPreset);
     if (!cached || cached.expiresAt <= Date.now()) {
       const metadataResponse = await providerFetch(
         'https://api.elevenlabs.io/v1/voices/' + encodeURIComponent(voiceId),
         {
           method: 'GET',
-          headers: { 'xi-api-key': String(env.ELEVENLABS_API_KEY || '').trim() }
+          headers: { 'xi-api-key': apiKey }
         },
-        'ElevenLabs'
+        'ElevenLabs',
+        { apiKeyEnv }
       );
       let metadata;
       try {
@@ -526,7 +563,7 @@ function createCiaVoiceStudioService(options = {}) {
       previewMetadataCache.set(selectedPreset, cached);
     }
     if (!cached.previewUrl) return { available: false };
-    const response = await providerFetch(cached.previewUrl, { method: 'GET', redirect: 'error' }, 'ElevenLabs');
+    const response = await providerFetch(cached.previewUrl, { method: 'GET', redirect: 'error' }, 'ElevenLabs preview');
     const audio = Buffer.from(await response.arrayBuffer());
     if (audio.length > 2 * 1024 * 1024) {
       throw new VoiceStudioError('PREVIEW_TOO_LARGE', 'عينة الصوت أكبر من الحد المسموح.');
@@ -534,13 +571,13 @@ function createCiaVoiceStudioService(options = {}) {
     return { available: true, ...providerAudio(audio, OUTPUT_FORMATS.mp3) };
   }
 
-  async function synthesize(text, voiceId, format, settings) {
+  async function synthesize(text, voiceId, apiKey, apiKeyEnv, format, settings) {
     const url = new URL('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(voiceId));
     url.searchParams.set('output_format', format.provider);
     const response = await providerFetch(url.toString(), {
       method: 'POST',
       headers: {
-        'xi-api-key': String(env.ELEVENLABS_API_KEY || '').trim(),
+        'xi-api-key': apiKey,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
@@ -548,11 +585,11 @@ function createCiaVoiceStudioService(options = {}) {
         model_id: 'eleven_multilingual_v2',
         voice_settings: settings
       })
-    }, 'ElevenLabs');
+    }, 'ElevenLabs', { apiKeyEnv });
     return providerAudio(Buffer.from(await response.arrayBuffer()), format);
   }
 
-  async function changeVoice(audio, mimeType, extension, voiceId, format, settings) {
+  async function changeVoice(audio, mimeType, extension, voiceId, apiKey, apiKeyEnv, format, settings) {
     const form = new FormData();
     form.append('audio', new Blob([audio], { type: mimeType }), 'recording.' + extension);
     form.append('model_id', 'eleven_multilingual_sts_v2');
@@ -562,9 +599,9 @@ function createCiaVoiceStudioService(options = {}) {
     url.searchParams.set('output_format', format.provider);
     const response = await providerFetch(url.toString(), {
       method: 'POST',
-      headers: { 'xi-api-key': String(env.ELEVENLABS_API_KEY || '').trim() },
+      headers: { 'xi-api-key': apiKey },
       body: form
-    }, 'ElevenLabs');
+    }, 'ElevenLabs', { apiKeyEnv });
     return providerAudio(Buffer.from(await response.arrayBuffer()), format);
   }
 
@@ -572,26 +609,29 @@ function createCiaVoiceStudioService(options = {}) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       throw new VoiceStudioError('INVALID_REQUEST', 'بيانات المعالجة غير صالحة.');
     }
-    const voiceId = requireVoiceId(String(payload.preset || 'obsidian'));
+    const presetId = String(payload.preset || 'obsidian');
+    const voiceId = requireVoiceId(presetId);
+    const apiKey = requireApiKey(presetId);
+    const apiKeyEnv = apiKeyEnvForPreset(presetId);
     const format = OUTPUT_FORMATS[String(payload.format || 'mp3')];
     if (!format) throw new VoiceStudioError('INVALID_FORMAT', 'صيغة النتيجة غير مدعومة.');
     const settings = voiceSettings(payload.intensity, payload.clarity, payload.depth);
 
     if (payload.mode === 'text') {
       const text = validateSpeechText(payload.text);
-      return { ...await synthesize(text, voiceId, format, settings), transcript: '', translation: '', sourceLanguage: '' };
+      return { ...await synthesize(text, voiceId, apiKey, apiKeyEnv, format, settings), transcript: '', translation: '', sourceLanguage: '' };
     }
 
     const { audio, mimeType, extension } = validateAudio(payload.audio, payload.mimeType);
     if (payload.mode === 'voice') {
-      return { ...await changeVoice(audio, mimeType, extension, voiceId, format, settings), transcript: '', translation: '', sourceLanguage: '' };
+      return { ...await changeVoice(audio, mimeType, extension, voiceId, apiKey, apiKeyEnv, format, settings), transcript: '', translation: '', sourceLanguage: '' };
     }
     if (payload.mode !== 'translate') throw new VoiceStudioError('INVALID_MODE', 'وضع المعالجة غير صالح.');
     const targetLanguage = cleanLanguage(payload.targetLanguage, false);
     if (!targetLanguage) throw new VoiceStudioError('INVALID_LANGUAGE', 'لغة الإخراج غير مدعومة.');
     const transcription = await transcribe(audio, mimeType, extension, payload.sourceLanguage);
     const translation = await translateText(transcription.text, targetLanguage);
-    const result = await synthesize(translation, voiceId, format, settings);
+    const result = await synthesize(translation, voiceId, apiKey, apiKeyEnv, format, settings);
     return {
       ...result,
       transcript: transcription.text,
