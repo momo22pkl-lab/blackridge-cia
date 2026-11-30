@@ -123,7 +123,10 @@
       }
       updatePresetDescription(presets);
       renderAvailableVoices(response.presets || []);
-      if (mode === 'text' && !scriptReady) {
+      const selectedPreset = select ? presets.get(select.value) : null;
+      if (missingCredentialMessage(selectedPreset)) {
+        setStatus(missingCredentialMessage(selectedPreset), 'warning');
+      } else if (mode === 'text' && !scriptReady) {
         setStatus('مولّد النصوص غير جاهز. يلزم إعداد OpenAI على الخادم.', 'warning');
       } else if (!voiceReady) {
         setStatus('خدمة الصوت غير جاهزة. يلزم إعداد ElevenLabs ومعرّف صوت صالح على الخادم.', 'warning');
@@ -138,13 +141,18 @@
     });
   }
 
+  function missingCredentialMessage(preset) {
+    if (!preset || preset.available !== true || preset.credentialReady !== false || !preset.apiKeyEnv) return '';
+    return 'مفتاح ElevenLabs (' + preset.apiKeyEnv + ') غير مهيأ على الخادم.';
+  }
+
   function updatePresetDescription(presets) {
     const select = element('cvs-preset');
     const description = element('cvs-preset-description');
     if (!select || !description) return;
     const selected = (presets || availablePresets).get(select.value);
     description.textContent = selected && selected.available === true
-      ? selected.description || 'هوية صوت متاحة على الخادم.'
+      ? missingCredentialMessage(selected) || selected.description || 'هوية صوت متاحة على الخادم.'
       : 'هذا الصوت غير مهيأ حالياً على الخادم.';
   }
 
@@ -166,7 +174,7 @@
       const name = root.document.createElement('strong');
       name.textContent = preset.label || 'صوت جاهز';
       const description = root.document.createElement('p');
-      description.textContent = preset.description || 'هوية صوت متاحة على الخادم.';
+      description.textContent = missingCredentialMessage(preset) || preset.description || 'هوية صوت متاحة على الخادم.';
       const preview = root.document.createElement('button');
       preview.type = 'button';
       preview.className = 'cvs-button cvs-voice-preview-action';
@@ -658,6 +666,8 @@
     if (preset) preset.addEventListener('change', () => {
       clearPreview();
       updatePresetDescription();
+      const missingKeyMessage = missingCredentialMessage(availablePresets.get(preset.value));
+      if (missingKeyMessage) setStatus(missingKeyMessage, 'warning');
       const previewStatus = element('cvs-preview-status');
       if (previewStatus) previewStatus.textContent = 'تُعرض عينة فعلية فقط إذا كانت متاحة لهذا الصوت.';
       refreshButtons();

@@ -133,6 +133,50 @@ test('missing provider credentials disable voice features without throwing', () 
   assert.ok(status.presets.every((preset) => preset.available === false));
 });
 
+test('reports the required key per preset without exposing key values', () => {
+  const service = createCiaVoiceStudioService({ env: baseEnv({
+    ELEVENLABS_API_KEY: 'primary-test-secret',
+    ELEVENLABS_API_KEY_SECONDARY: 'secondary-test-secret',
+    ELEVENLABS_VOICE_ID_OBSIDIAN: 'test-obsidian',
+    ELEVENLABS_VOICE_ID_DEEP_AUTHORITY: 'test-authority',
+    ELEVENLABS_VOICE_ID_OPERATOR: 'test-operator',
+    ELEVENLABS_VOICE_ID_PROFESSIONAL: 'test-professional'
+  }) });
+  const status = service.getStatus();
+  assert.equal(status.voiceReady, true);
+  assert.equal(status.translationReady, true);
+  assert.equal(status.presets.find((preset) => preset.id === 'professional').credentialReady, true);
+  assert.equal(status.presets.find((preset) => preset.id === 'professional').apiKeyEnv, 'ELEVENLABS_API_KEY_SECONDARY');
+  assert.ok(status.presets.filter((preset) => preset.id !== 'professional').every((preset) => preset.apiKeyEnv === 'ELEVENLABS_API_KEY'));
+  assert.doesNotMatch(JSON.stringify(status), /primary-test-secret|secondary-test-secret/);
+});
+
+test('missing account keys produce a clear configuration error before any provider request', async () => {
+  const calls = [];
+  const env = baseEnv({
+    ELEVENLABS_API_KEY_SECONDARY: '',
+    ELEVENLABS_VOICE_ID_PROFESSIONAL: 'test-professional'
+  });
+  const service = createCiaVoiceStudioService({ env, fetchImpl: async (...args) => { calls.push(args); return okAudio(); } });
+  assert.equal(service.getStatus().presets.find((preset) => preset.id === 'professional').credentialReady, false);
+  await assert.rejects(service.process({ mode: 'text', text: 'اختبار', preset: 'professional' }), (error) => {
+    assert.equal(error.code, 'API_KEY_MISSING');
+    assert.match(error.message, /ELEVENLABS_API_KEY_SECONDARY/);
+    assert.doesNotMatch(error.message, /primary-test-secret|secondary-test-secret/);
+    return true;
+  });
+  assert.equal(calls.length, 0);
+});
+
+test('missing primary key is reported for the existing voice account', async () => {
+  const service = createCiaVoiceStudioService({ env: baseEnv({ ELEVENLABS_API_KEY: '' }) });
+  await assert.rejects(service.process({ mode: 'text', text: 'اختبار', preset: 'obsidian' }), (error) => {
+    assert.equal(error.code, 'API_KEY_MISSING');
+    assert.match(error.message, /ELEVENLABS_API_KEY/);
+    return true;
+  });
+});
+
 test('voice initialization failures stay isolated from Socket.IO connections', async () => {
   const handlers = {};
   const socket = { on: (event, handler) => { handlers[event] = handler; } };
@@ -201,6 +245,30 @@ test('voice mode sends the required audio field to the ElevenLabs voice-changer 
   assert.equal(result.transcript, '');
 });
 
+for (const [status, providerStatus, expectedCode] of [
+  [401, 'invalid_api_key', 'ELEVENLABS_AUTH_FAILED'],
+  [403, 'voice_not_authorized', 'ELEVENLABS_VOICE_FORBIDDEN'],
+  [422, 'invalid_voice_settings', 'ELEVENLABS_REQUEST_INVALID']
+]) {
+  test('classifies ElevenLabs ' + status + ' errors without exposing provider details', async () => {
+    const service = createCiaVoiceStudioService({
+      env: baseEnv(),
+      fetchImpl: async () => new Response(JSON.stringify({ detail: { status: providerStatus, message: 'private provider details' } }), {
+        status,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    });
+    await assert.rejects(service.process({ mode: 'text', text: 'اختبار', preset: 'obsidian' }), (error) => {
+      assert.equal(error.code, expectedCode);
+      assert.doesNotMatch(error.message, /unit-test-key|private provider details/);
+      if (status === 401) assert.match(error.message, /ELEVENLABS_API_KEY/);
+      if (status === 403) assert.match(error.message, /صلاحية|إذن/);
+      if (status === 422) assert.match(error.message, /إعدادات الطلب/);
+      return true;
+    });
+  });
+}
+
 test('reports upstream HTTP status and a safe provider code without leaking response text', async () => {
   const service = createCiaVoiceStudioService({
     env: baseEnv(),
@@ -219,7 +287,7 @@ test('reports upstream HTTP status and a safe provider code without leaking resp
     audio: Buffer.alloc(512, 7),
     mimeType: 'audio/webm;codecs=opus'
   }), (error) => {
-    assert.equal(error.code, 'UPSTREAM_FAILED');
+    assert.equal(error.code, 'ELEVENLABS_REQUEST_INVALID');
     assert.match(error.message, /HTTP 422: invalid_audio/);
     assert.doesNotMatch(error.message, /provider response detail should stay private|unit-test-key/);
     return true;
@@ -301,6 +369,86 @@ test('text mode generates valid MP3 and WAV through text-to-speech only', async 
       assert.equal(result.audio[1], 0xfb);
     }
   }
+});
+
+const voiceRoutingCases = [
+  { id: 'obsidian', env: 'ELEVENLABS_VOICE_ID_OBSIDIAN', voiceId: 'test-obsidian-voice', expectedKey: 'primary-route-test-key' },
+  { id: 'authority', env: 'ELEVENLABS_VOICE_ID_DEEP_AUTHORITY', voiceId: 'test-authority-voice', expectedKey: 'primary-route-test-key' },
+  { id: 'operator', env: 'ELEVENLABS_VOICE_ID_OPERATOR', voiceId: 'test-operator-voice', expectedKey: 'primary-route-test-key' },
+  { id: 'professional', env: 'ELEVENLABS_VOICE_ID_PROFESSIONAL', voiceId: 'test-professional-voice', expectedKey: 'secondary-route-test-key' }
+];
+
+for (const voiceCase of voiceRoutingCases) {
+  test('routes ' + voiceCase.id + ' text and voice conversion through its assigned account key', async () => {
+    const env = baseEnv({
+      ELEVENLABS_API_KEY: 'primary-route-test-key',
+      ELEVENLABS_API_KEY_SECONDARY: 'secondary-route-test-key',
+      ELEVENLABS_VOICE_ID_OBSIDIAN: 'test-obsidian-voice',
+      ELEVENLABS_VOICE_ID_DEEP_AUTHORITY: 'test-authority-voice',
+      ELEVENLABS_VOICE_ID_OPERATOR: 'test-operator-voice',
+      ELEVENLABS_VOICE_ID_PROFESSIONAL: 'test-professional-voice'
+    });
+    const calls = [];
+    const service = createCiaVoiceStudioService({
+      env,
+      fetchImpl: async (url, init) => { calls.push({ url: String(url), init }); return okAudio(); }
+    });
+    await service.process({ mode: 'text', text: 'اختبار الصوت', preset: voiceCase.id, format: 'mp3' });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, new RegExp('/v1/text-to-speech/' + voiceCase.voiceId));
+    assert.equal(calls[0].init.headers['xi-api-key'], voiceCase.expectedKey);
+    assert.equal(JSON.parse(calls[0].init.body).model_id, 'eleven_multilingual_v2');
+
+    await service.process({ mode: 'voice', preset: voiceCase.id, audio: Buffer.alloc(512, 7), mimeType: 'audio/webm' });
+    assert.equal(calls.length, 2);
+    assert.match(calls[1].url, new RegExp('/v1/voice-changer/' + voiceCase.voiceId));
+    assert.equal(calls[1].init.headers['xi-api-key'], voiceCase.expectedKey);
+    assert.equal(calls[1].init.body.get('model_id'), 'eleven_multilingual_sts_v2');
+  });
+}
+
+test('professional voice preview metadata uses the secondary account key', async () => {
+  const calls = [];
+  const service = createCiaVoiceStudioService({
+    env: baseEnv({
+      ELEVENLABS_API_KEY_SECONDARY: 'secondary-preview-test-key',
+      ELEVENLABS_VOICE_ID_PROFESSIONAL: 'test-professional-voice'
+    }),
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init });
+      return String(url).includes('/v1/voices/')
+        ? okJson({ preview_url: 'https://storage.googleapis.com/test-preview.mp3' })
+        : okAudio();
+    }
+  });
+  const preview = await service.getVoicePreview('professional');
+  assert.equal(preview.available, true);
+  assert.equal(calls[0].init.headers['xi-api-key'], 'secondary-preview-test-key');
+  assert.equal(calls[1].init.headers, undefined);
+});
+
+test('professional translation keeps transcription on the primary account and speech on the secondary account', async () => {
+  const calls = [];
+  const service = createCiaVoiceStudioService({
+    env: baseEnv({
+      ELEVENLABS_API_KEY: 'primary-translation-test-key',
+      ELEVENLABS_API_KEY_SECONDARY: 'secondary-translation-test-key',
+      ELEVENLABS_VOICE_ID_PROFESSIONAL: 'test-professional-voice'
+    }),
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init });
+      if (String(url).includes('/speech-to-text')) return okJson({ text: 'نص تجريبي', language_code: 'ar' });
+      if (String(url).includes('/chat/completions')) return okJson({ choices: [{ message: { content: 'Test text.' } }] });
+      return okAudio(wavBytes());
+    }
+  });
+  await service.process({
+    mode: 'translate', preset: 'professional', format: 'wav',
+    audio: Buffer.alloc(512, 3), mimeType: 'audio/webm', sourceLanguage: 'ar', targetLanguage: 'en'
+  });
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].init.headers['xi-api-key'], 'primary-translation-test-key');
+  assert.equal(calls[2].init.headers['xi-api-key'], 'secondary-translation-test-key');
 });
 
 test('text mode rejects empty or oversized text and invalid audio output before returning a result', async () => {
