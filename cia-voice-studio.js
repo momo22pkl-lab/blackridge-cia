@@ -1,5 +1,7 @@
 'use strict';
 
+const { processVoiceAudio } = require('./cia-voice-audio-processing');
+
 const NAV_MARKER = 'id="cia-cipher-hub-nav"';
 const CONTENT_MARKER = '  <div class="content-area">';
 const STUDIO_MARKER = 'data-cia-voice-studio';
@@ -164,7 +166,7 @@ function injectCiaVoiceStudioMarkup(html) {
     '              <button type="button" id="cvs-preview-button" class="cvs-button">جلب العينة</button>',
     '              <audio id="cvs-preview-player" controls preload="none" hidden></audio>',
     '            </div>',
-    '            <p class="cvs-note">عمق الهوية يأتي من الصوت المختار؛ منزلق الإلقاء يبطئ الوتيرة فقط، ولا يخفض الطبقة رقمياً.</p>',
+    '            <p class="cvs-note">تُطبّق القوة والوضوح والعمق على الصوت الناتج في الخادم؛ العمق يبطئ الإلقاء ويخفض الطبقة بخفة.</p>',
     '            <div class="cvs-slider-field"><label for="cvs-depth">بطء الإلقاء · إحساس أعمق</label><output id="cvs-depth-value">72%</output><input id="cvs-depth" type="range" min="0" max="100" value="72"></div>',
     '            <div class="cvs-slider-field"><label for="cvs-intensity">قوة الأداء</label><output id="cvs-intensity-value">72%</output><input id="cvs-intensity" type="range" min="0" max="100" value="72"></div>',
     '            <div class="cvs-slider-field"><label for="cvs-clarity">الثبات والوضوح</label><output id="cvs-clarity-value">78%</output><input id="cvs-clarity" type="range" min="0" max="100" value="78"></div>',
@@ -226,6 +228,9 @@ function createCiaVoiceStudioService(options = {}) {
     : Object.create(null);
   const env = settings.env && typeof settings.env === 'object' ? settings.env : runtimeEnv;
   const fetchImpl = settings.fetchImpl || globalThis.fetch;
+  const ffmpegPath = typeof settings.ffmpegPath === 'string' && settings.ffmpegPath.trim()
+    ? settings.ffmpegPath.trim()
+    : String(env.CIA_VOICE_FFMPEG_PATH || '').trim();
   const openAiModel = String(env.CIA_VOICE_TRANSLATION_MODEL || 'gpt-4o-mini').trim();
   const previewMetadataCache = new Map();
 
@@ -388,11 +393,18 @@ function createCiaVoiceStudioService(options = {}) {
     const quality = Math.max(0, Math.min(100, clarityValue)) / 100;
     const measuredPace = Math.max(0, Math.min(100, depthValue)) / 100;
     return {
-      stability: Number((0.35 + quality * 0.5).toFixed(2)),
-      similarity_boost: Number((0.55 + quality * 0.35).toFixed(2)),
-      style: Number((0.15 + performance * 0.55).toFixed(2)),
-      speed: Number((1 - measuredPace * 0.22).toFixed(2)),
-      use_speaker_boost: true
+      provider: {
+        stability: Number((0.35 + quality * 0.5).toFixed(2)),
+        similarity_boost: Number((0.55 + quality * 0.35).toFixed(2)),
+        style: Number((0.15 + performance * 0.75).toFixed(2)),
+        speed: Number((1 - measuredPace * 0.18).toFixed(2)),
+        use_speaker_boost: true
+      },
+      processing: {
+        intensity: performance,
+        clarity: quality,
+        depth: measuredPace
+      }
     };
   }
 
@@ -571,7 +583,28 @@ function createCiaVoiceStudioService(options = {}) {
     return { available: true, ...providerAudio(audio, OUTPUT_FORMATS.mp3) };
   }
 
-  async function synthesize(text, voiceId, apiKey, apiKeyEnv, format, settings) {
+  async function finishProviderAudio(response, format, processing) {
+    const original = Buffer.from(await response.arrayBuffer());
+    providerAudio(original, format);
+    let processed;
+    try {
+      processed = await processVoiceAudio(original, format.extension, processing, ffmpegPath);
+    } catch (error) {
+      if (error && error.code === 'VOICE_PROCESSING_UNAVAILABLE') {
+        throw new VoiceStudioError(
+          'PROCESSING_UNAVAILABLE',
+          'محرك معالجة الصوت غير جاهز على الخادم؛ أُوقفت النتيجة بدلاً من إرجاع صوت بلا مؤثرات.'
+        );
+      }
+      if (error && error.code === 'VOICE_PROCESSING_TOO_LARGE') {
+        throw new VoiceStudioError('RESULT_TOO_LARGE', 'النتيجة المعالجة كبيرة جداً. اختر MP3 أو سجّل مقطعاً أقصر.');
+      }
+      throw new VoiceStudioError('PROCESSING_FAILED', 'تعذرت معالجة الصوت على الخادم. حاول مجدداً.');
+    }
+    return providerAudio(processed, format);
+  }
+
+  async function synthesize(text, voiceId, apiKey, apiKeyEnv, format, settings, processing) {
     const url = new URL('https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(voiceId));
     url.searchParams.set('output_format', format.provider);
     const response = await providerFetch(url.toString(), {
@@ -586,10 +619,10 @@ function createCiaVoiceStudioService(options = {}) {
         voice_settings: settings
       })
     }, 'ElevenLabs', { apiKeyEnv });
-    return providerAudio(Buffer.from(await response.arrayBuffer()), format);
+    return finishProviderAudio(response, format, processing);
   }
 
-  async function changeVoice(audio, mimeType, extension, voiceId, apiKey, apiKeyEnv, format, settings) {
+  async function changeVoice(audio, mimeType, extension, voiceId, apiKey, apiKeyEnv, format, settings, processing) {
     const form = new FormData();
     form.append('audio', new Blob([audio], { type: mimeType }), 'recording.' + extension);
     form.append('model_id', 'eleven_multilingual_sts_v2');
@@ -602,7 +635,7 @@ function createCiaVoiceStudioService(options = {}) {
       headers: { 'xi-api-key': apiKey },
       body: form
     }, 'ElevenLabs', { apiKeyEnv });
-    return providerAudio(Buffer.from(await response.arrayBuffer()), format);
+    return finishProviderAudio(response, format, processing);
   }
 
   async function processAudio(payload) {
@@ -615,23 +648,33 @@ function createCiaVoiceStudioService(options = {}) {
     const apiKeyEnv = apiKeyEnvForPreset(presetId);
     const format = OUTPUT_FORMATS[String(payload.format || 'mp3')];
     if (!format) throw new VoiceStudioError('INVALID_FORMAT', 'صيغة النتيجة غير مدعومة.');
-    const settings = voiceSettings(payload.intensity, payload.clarity, payload.depth);
+    const voiceProfile = voiceSettings(payload.intensity, payload.clarity, payload.depth);
 
     if (payload.mode === 'text') {
       const text = validateSpeechText(payload.text);
-      return { ...await synthesize(text, voiceId, apiKey, apiKeyEnv, format, settings), transcript: '', translation: '', sourceLanguage: '' };
+      return {
+        ...await synthesize(text, voiceId, apiKey, apiKeyEnv, format, voiceProfile.provider, voiceProfile.processing),
+        transcript: '',
+        translation: '',
+        sourceLanguage: ''
+      };
     }
 
     const { audio, mimeType, extension } = validateAudio(payload.audio, payload.mimeType);
     if (payload.mode === 'voice') {
-      return { ...await changeVoice(audio, mimeType, extension, voiceId, apiKey, apiKeyEnv, format, settings), transcript: '', translation: '', sourceLanguage: '' };
+      return {
+        ...await changeVoice(audio, mimeType, extension, voiceId, apiKey, apiKeyEnv, format, voiceProfile.provider, voiceProfile.processing),
+        transcript: '',
+        translation: '',
+        sourceLanguage: ''
+      };
     }
     if (payload.mode !== 'translate') throw new VoiceStudioError('INVALID_MODE', 'وضع المعالجة غير صالح.');
     const targetLanguage = cleanLanguage(payload.targetLanguage, false);
     if (!targetLanguage) throw new VoiceStudioError('INVALID_LANGUAGE', 'لغة الإخراج غير مدعومة.');
     const transcription = await transcribe(audio, mimeType, extension, payload.sourceLanguage);
     const translation = await translateText(transcription.text, targetLanguage);
-    const result = await synthesize(translation, voiceId, apiKey, apiKeyEnv, format, settings);
+    const result = await synthesize(translation, voiceId, apiKey, apiKeyEnv, format, voiceProfile.provider, voiceProfile.processing);
     return {
       ...result,
       transcript: transcription.text,

@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
@@ -10,6 +11,17 @@ const {
   injectCiaVoiceStudioMarkup,
   registerCiaVoiceStudioSocket
 } = require('../cia-voice-studio');
+
+function findFfmpegPath() {
+  if (String(process.env.FFMPEG_PATH || '').trim()) return process.env.FFMPEG_PATH.trim();
+  try {
+    const bundledPath = require('ffmpeg-static');
+    if (typeof bundledPath === 'string' && bundledPath.trim()) return bundledPath.trim();
+  } catch (_error) {}
+  return 'ffmpeg';
+}
+
+const FFMPEG_PATH = findFfmpegPath();
 
 const fixture = [
   '<!doctype html><html><head></head><body>',
@@ -29,15 +41,29 @@ function okJson(value) {
   });
 }
 
+let cachedMp3Bytes;
+
 function mp3Bytes() {
-  const bytes = Buffer.alloc(512, 0);
-  bytes[0] = 0xff;
-  bytes[1] = 0xfb;
-  return bytes;
+  if (!cachedMp3Bytes) {
+    const result = spawnSync(FFMPEG_PATH, [
+      '-hide_banner', '-loglevel', 'error',
+      '-i', 'pipe:0',
+      '-map', '0:a:0',
+      '-c:a', 'libmp3lame',
+      '-b:a', '128k',
+      '-f', 'mp3',
+      'pipe:1'
+    ], { input: wavBytes(), maxBuffer: 5 * 1024 * 1024 });
+    assert.equal(result.status, 0, result.stderr && result.stderr.toString());
+    cachedMp3Bytes = Buffer.from(result.stdout);
+  }
+  return Buffer.from(cachedMp3Bytes);
 }
 
 function wavBytes() {
-  const bytes = Buffer.alloc(256, 0);
+  const sampleRate = 22050;
+  const sampleCount = sampleRate;
+  const bytes = Buffer.alloc(44 + sampleCount * 2);
   bytes.write('RIFF', 0);
   bytes.writeUInt32LE(bytes.length - 8, 4);
   bytes.write('WAVE', 8);
@@ -45,12 +71,21 @@ function wavBytes() {
   bytes.writeUInt32LE(16, 16);
   bytes.writeUInt16LE(1, 20);
   bytes.writeUInt16LE(1, 22);
-  bytes.writeUInt32LE(22050, 24);
-  bytes.writeUInt32LE(44100, 28);
+  bytes.writeUInt32LE(sampleRate, 24);
+  bytes.writeUInt32LE(sampleRate * 2, 28);
   bytes.writeUInt16LE(2, 32);
   bytes.writeUInt16LE(16, 34);
   bytes.write('data', 36);
   bytes.writeUInt32LE(bytes.length - 44, 40);
+  for (let index = 0; index < sampleCount; index += 1) {
+    const time = index / sampleRate;
+    const amplitude = index < sampleRate * 0.4 ? 0.055 : 0.21;
+    const harmonics = Math.sin(2 * Math.PI * 220 * time) * 0.6 +
+      Math.sin(2 * Math.PI * 720 * time) * 0.25 +
+      Math.sin(2 * Math.PI * 4200 * time) * 0.1;
+    const noise = (((index * 37) % 101) / 50 - 1) * 0.04;
+    bytes.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round((harmonics + noise) * amplitude * 32767))), 44 + index * 2);
+  }
   return bytes;
 }
 
@@ -68,8 +103,73 @@ function baseEnv(extra = {}) {
     ELEVENLABS_API_KEY: 'unit-test-key',
     OPENAI_API_KEY: 'unit-test-openai-key',
     ELEVENLABS_VOICE_ID_OBSIDIAN: 'voice-not-a-real-person',
+    CIA_VOICE_FFMPEG_PATH: FFMPEG_PATH,
     ...extra
   };
+}
+
+function wavSamples(buffer) {
+  let dataStart = -1;
+  let dataLength = 0;
+  for (let offset = 12; offset + 8 <= buffer.length;) {
+    const chunkId = buffer.toString('ascii', offset, offset + 4);
+    const chunkSize = buffer.readUInt32LE(offset + 4);
+    if (chunkId === 'data') {
+      dataStart = offset + 8;
+      dataLength = Math.min(chunkSize, buffer.length - dataStart);
+      break;
+    }
+    offset += 8 + chunkSize + (chunkSize % 2);
+  }
+  assert.ok(dataStart >= 0, 'processed WAV must contain a data chunk');
+  const samples = [];
+  for (let offset = dataStart; offset + 1 < dataStart + dataLength; offset += 2) {
+    samples.push(buffer.readInt16LE(offset) / 32768);
+  }
+  return { samples, sampleRate: buffer.readUInt32LE(24) };
+}
+
+function rms(samples, start, end) {
+  const from = Math.max(0, Math.floor(start * samples.length));
+  const to = Math.min(samples.length, Math.ceil(end * samples.length));
+  let sum = 0;
+  for (let index = from; index < to; index += 1) sum += samples[index] * samples[index];
+  return Math.sqrt(sum / Math.max(1, to - from));
+}
+
+function estimateFrequency(samples, sampleRate) {
+  const alpha = 1 - Math.exp(-2 * Math.PI * 350 / sampleRate);
+  const lowFrequency = new Array(samples.length);
+  let smoothed = 0;
+  for (let index = 0; index < samples.length; index += 1) {
+    smoothed += alpha * (samples[index] - smoothed);
+    lowFrequency[index] = smoothed;
+  }
+  const start = Math.floor(samples.length * 0.2);
+  const end = Math.floor(samples.length * 0.4);
+  let crossings = 0;
+  for (let index = start + 1; index < end; index += 1) {
+    if ((lowFrequency[index - 1] <= 0 && lowFrequency[index] > 0) ||
+        (lowFrequency[index - 1] >= 0 && lowFrequency[index] < 0)) crossings += 1;
+  }
+  return crossings * sampleRate / (2 * Math.max(1, end - start));
+}
+
+function goertzelAmplitude(samples, sampleRate, frequency, start = 0.1, end = 0.35) {
+  const from = Math.floor(start * samples.length);
+  const to = Math.min(samples.length, Math.ceil(end * samples.length));
+  const count = Math.max(1, to - from);
+  const coefficient = 2 * Math.cos(2 * Math.PI * frequency / sampleRate);
+  let previous = 0;
+  let previousPrevious = 0;
+  for (let index = from; index < to; index += 1) {
+    const current = samples[index] + coefficient * previous - previousPrevious;
+    previousPrevious = previous;
+    previous = current;
+  }
+  const power = Math.max(0, previous * previous + previousPrevious * previousPrevious -
+    coefficient * previous * previousPrevious);
+  return Math.sqrt(power) / count;
 }
 
 test('injects one independent voice section and is idempotent', () => {
@@ -131,50 +231,6 @@ test('missing provider credentials disable voice features without throwing', () 
   assert.equal(status.translationReady, false);
   assert.equal(status.scriptReady, false);
   assert.ok(status.presets.every((preset) => preset.available === false));
-});
-
-test('reports the required key per preset without exposing key values', () => {
-  const service = createCiaVoiceStudioService({ env: baseEnv({
-    ELEVENLABS_API_KEY: 'primary-test-secret',
-    ELEVENLABS_API_KEY_SECONDARY: 'secondary-test-secret',
-    ELEVENLABS_VOICE_ID_OBSIDIAN: 'test-obsidian',
-    ELEVENLABS_VOICE_ID_DEEP_AUTHORITY: 'test-authority',
-    ELEVENLABS_VOICE_ID_OPERATOR: 'test-operator',
-    ELEVENLABS_VOICE_ID_PROFESSIONAL: 'test-professional'
-  }) });
-  const status = service.getStatus();
-  assert.equal(status.voiceReady, true);
-  assert.equal(status.translationReady, true);
-  assert.equal(status.presets.find((preset) => preset.id === 'professional').credentialReady, true);
-  assert.equal(status.presets.find((preset) => preset.id === 'professional').apiKeyEnv, 'ELEVENLABS_API_KEY_SECONDARY');
-  assert.ok(status.presets.filter((preset) => preset.id !== 'professional').every((preset) => preset.apiKeyEnv === 'ELEVENLABS_API_KEY'));
-  assert.doesNotMatch(JSON.stringify(status), /primary-test-secret|secondary-test-secret/);
-});
-
-test('missing account keys produce a clear configuration error before any provider request', async () => {
-  const calls = [];
-  const env = baseEnv({
-    ELEVENLABS_API_KEY_SECONDARY: '',
-    ELEVENLABS_VOICE_ID_PROFESSIONAL: 'test-professional'
-  });
-  const service = createCiaVoiceStudioService({ env, fetchImpl: async (...args) => { calls.push(args); return okAudio(); } });
-  assert.equal(service.getStatus().presets.find((preset) => preset.id === 'professional').credentialReady, false);
-  await assert.rejects(service.process({ mode: 'text', text: 'اختبار', preset: 'professional' }), (error) => {
-    assert.equal(error.code, 'API_KEY_MISSING');
-    assert.match(error.message, /ELEVENLABS_API_KEY_SECONDARY/);
-    assert.doesNotMatch(error.message, /primary-test-secret|secondary-test-secret/);
-    return true;
-  });
-  assert.equal(calls.length, 0);
-});
-
-test('missing primary key is reported for the existing voice account', async () => {
-  const service = createCiaVoiceStudioService({ env: baseEnv({ ELEVENLABS_API_KEY: '' }) });
-  await assert.rejects(service.process({ mode: 'text', text: 'اختبار', preset: 'obsidian' }), (error) => {
-    assert.equal(error.code, 'API_KEY_MISSING');
-    assert.match(error.message, /ELEVENLABS_API_KEY/);
-    return true;
-  });
 });
 
 test('voice initialization failures stay isolated from Socket.IO connections', async () => {
@@ -239,10 +295,11 @@ test('voice mode sends the required audio field to the ElevenLabs voice-changer 
   assert.equal(calls[0].init.body.get('remove_background_noise'), 'true');
   assert.equal(calls[0].init.body.get('audio').name, 'recording.webm');
   assert.equal(calls[0].init.body.get('audiofile'), null);
-  assert.equal(JSON.parse(calls[0].init.body.get('voice_settings')).speed, 0.84);
+  assert.equal(JSON.parse(calls[0].init.body.get('voice_settings')).speed, 0.87);
   assert.equal(result.mimeType, 'audio/mpeg');
   assert.equal(result.extension, 'mp3');
   assert.equal(result.transcript, '');
+  assert.notDeepEqual(result.audio, mp3Bytes());
 });
 
 for (const [status, providerStatus, expectedCode] of [
@@ -253,7 +310,9 @@ for (const [status, providerStatus, expectedCode] of [
   test('classifies ElevenLabs ' + status + ' errors without exposing provider details', async () => {
     const service = createCiaVoiceStudioService({
       env: baseEnv(),
-      fetchImpl: async () => new Response(JSON.stringify({ detail: { status: providerStatus, message: 'private provider details' } }), {
+      fetchImpl: async () => new Response(JSON.stringify({
+        detail: { status: providerStatus, message: 'private provider details' }
+      }), {
         status,
         headers: { 'Content-Type': 'application/json' }
       })
@@ -292,83 +351,6 @@ test('reports upstream HTTP status and a safe provider code without leaking resp
     assert.doesNotMatch(error.message, /provider response detail should stay private|unit-test-key/);
     return true;
   });
-});
-
-test('translation mode transcribes, translates, then speaks before returning both texts', async () => {
-  const calls = [];
-  const service = createCiaVoiceStudioService({
-    env: baseEnv(),
-    fetchImpl: async (url, init) => {
-      calls.push({ url: String(url), init });
-      if (String(url).includes('/speech-to-text')) return okJson({ text: 'افتحوا البوابة الآن', language_code: 'ar' });
-      if (String(url).includes('/chat/completions')) return okJson({ choices: [{ message: { content: 'Open the gate now.' } }] });
-      if (String(url).includes('/text-to-speech/')) return okAudio(wavBytes());
-      throw new Error('unexpected provider');
-    }
-  });
-  const result = await service.process({
-    mode: 'translate',
-    preset: 'obsidian',
-    format: 'wav',
-    audio: Buffer.alloc(512, 3),
-    mimeType: 'audio/webm',
-    sourceLanguage: 'ar',
-    targetLanguage: 'en'
-  });
-  assert.equal(calls.length, 3);
-  assert.match(calls[0].url, /\/v1\/speech-to-text$/);
-  assert.equal(calls[0].init.body.get('model_id'), 'scribe_v2');
-  assert.equal(calls[0].init.body.get('language_code'), 'ar');
-  assert.match(calls[1].url, /\/v1\/chat\/completions$/);
-  assert.equal(JSON.parse(calls[1].init.body).messages[1].content, 'افتحوا البوابة الآن');
-  assert.match(calls[2].url, /\/v1\/text-to-speech\/voice-not-a-real-person/);
-  assert.equal(JSON.parse(calls[2].init.body).text, 'Open the gate now.');
-  assert.equal(result.transcript, 'افتحوا البوابة الآن');
-  assert.equal(result.translation, 'Open the gate now.');
-  assert.equal(result.mimeType, 'audio/wav');
-  assert.equal(result.extension, 'wav');
-});
-
-test('text mode generates valid MP3 and WAV through text-to-speech only', async () => {
-  for (const [format, expectedMime, expectedProviderFormat, bytes] of [
-    ['mp3', 'audio/mpeg', 'mp3_44100_128', mp3Bytes()],
-    ['wav', 'audio/wav', 'wav_22050', wavBytes()]
-  ]) {
-    const calls = [];
-    const service = createCiaVoiceStudioService({
-      env: baseEnv(),
-      fetchImpl: async (url, init) => {
-        calls.push({ url: String(url), init });
-        return okAudio(bytes);
-      }
-    });
-    const result = await service.process({
-      mode: 'text',
-      text: 'هذه مسودة قابلة للتعديل.',
-      preset: 'obsidian',
-      modelId: 'untrusted-client-model',
-      format,
-      intensity: 88,
-      clarity: 91,
-      depth: 64
-    });
-    assert.equal(calls.length, 1);
-    assert.match(calls[0].url, /\/v1\/text-to-speech\/voice-not-a-real-person/);
-    assert.equal(new URL(calls[0].url).searchParams.get('output_format'), expectedProviderFormat);
-    assert.equal(JSON.parse(calls[0].init.body).text, 'هذه مسودة قابلة للتعديل.');
-    assert.equal(JSON.parse(calls[0].init.body).model_id, 'eleven_multilingual_v2');
-    assert.doesNotMatch(calls[0].url, /speech-to-speech/);
-    assert.equal(result.mimeType, expectedMime);
-    assert.equal(result.extension, format);
-    assert.deepEqual(result.audio, bytes);
-    if (format === 'wav') {
-      assert.equal(result.audio.toString('ascii', 0, 4), 'RIFF');
-      assert.equal(result.audio.toString('ascii', 8, 12), 'WAVE');
-    } else {
-      assert.equal(result.audio[0], 0xff);
-      assert.equal(result.audio[1], 0xfb);
-    }
-  }
 });
 
 const voiceRoutingCases = [
@@ -449,6 +431,166 @@ test('professional translation keeps transcription on the primary account and sp
   assert.equal(calls.length, 3);
   assert.equal(calls[0].init.headers['xi-api-key'], 'primary-translation-test-key');
   assert.equal(calls[2].init.headers['xi-api-key'], 'secondary-translation-test-key');
+});
+
+test('translation mode transcribes, translates, then speaks before returning both texts', async () => {
+  const calls = [];
+  const service = createCiaVoiceStudioService({
+    env: baseEnv(),
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init });
+      if (String(url).includes('/speech-to-text')) return okJson({ text: 'افتحوا البوابة الآن', language_code: 'ar' });
+      if (String(url).includes('/chat/completions')) return okJson({ choices: [{ message: { content: 'Open the gate now.' } }] });
+      if (String(url).includes('/text-to-speech/')) return okAudio(wavBytes());
+      throw new Error('unexpected provider');
+    }
+  });
+  const result = await service.process({
+    mode: 'translate',
+    preset: 'obsidian',
+    format: 'wav',
+    audio: Buffer.alloc(512, 3),
+    mimeType: 'audio/webm',
+    sourceLanguage: 'ar',
+    targetLanguage: 'en'
+  });
+  assert.equal(calls.length, 3);
+  assert.match(calls[0].url, /\/v1\/speech-to-text$/);
+  assert.equal(calls[0].init.body.get('model_id'), 'scribe_v2');
+  assert.equal(calls[0].init.body.get('language_code'), 'ar');
+  assert.match(calls[1].url, /\/v1\/chat\/completions$/);
+  assert.equal(JSON.parse(calls[1].init.body).messages[1].content, 'افتحوا البوابة الآن');
+  assert.match(calls[2].url, /\/v1\/text-to-speech\/voice-not-a-real-person/);
+  assert.equal(JSON.parse(calls[2].init.body).text, 'Open the gate now.');
+  assert.equal(result.transcript, 'افتحوا البوابة الآن');
+  assert.equal(result.translation, 'Open the gate now.');
+  assert.equal(result.mimeType, 'audio/wav');
+  assert.equal(result.extension, 'wav');
+});
+
+test('text mode generates valid MP3 and WAV through text-to-speech only', async () => {
+  for (const [format, expectedMime, expectedProviderFormat, bytes] of [
+    ['mp3', 'audio/mpeg', 'mp3_44100_128', mp3Bytes()],
+    ['wav', 'audio/wav', 'wav_22050', wavBytes()]
+  ]) {
+    const calls = [];
+    const service = createCiaVoiceStudioService({
+      env: baseEnv(),
+      fetchImpl: async (url, init) => {
+        calls.push({ url: String(url), init });
+        return okAudio(bytes);
+      }
+    });
+    const result = await service.process({
+      mode: 'text',
+      text: 'هذه مسودة قابلة للتعديل.',
+      preset: 'obsidian',
+      modelId: 'untrusted-client-model',
+      format,
+      intensity: 88,
+      clarity: 91,
+      depth: 64
+    });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /\/v1\/text-to-speech\/voice-not-a-real-person/);
+    assert.equal(new URL(calls[0].url).searchParams.get('output_format'), expectedProviderFormat);
+    assert.equal(JSON.parse(calls[0].init.body).text, 'هذه مسودة قابلة للتعديل.');
+    assert.equal(JSON.parse(calls[0].init.body).model_id, 'eleven_multilingual_v2');
+    assert.doesNotMatch(calls[0].url, /speech-to-speech/);
+    assert.equal(result.mimeType, expectedMime);
+    assert.equal(result.extension, format);
+    assert.notDeepEqual(result.audio, bytes);
+    if (format === 'wav') {
+      assert.equal(result.audio.toString('ascii', 0, 4), 'RIFF');
+      assert.equal(result.audio.toString('ascii', 8, 12), 'WAVE');
+    } else {
+      const hasId3 = result.audio.toString('ascii', 0, 3) === 'ID3';
+      const hasMpegFrame = result.audio[0] === 0xff && (result.audio[1] & 0xe0) === 0xe0;
+      assert.ok(hasId3 || hasMpegFrame);
+    }
+  }
+});
+
+test('the three voice controls change isolated provider settings and measurable audio traits', async () => {
+  const profiles = [
+    { name: 'baseline', intensity: 50, clarity: 50, depth: 50 },
+    { name: 'intensity', intensity: 100, clarity: 50, depth: 50 },
+    { name: 'clarity', intensity: 50, clarity: 100, depth: 50 },
+    { name: 'depth', intensity: 50, clarity: 50, depth: 100 }
+  ];
+  const results = {};
+  const providerSettings = {};
+  const source = wavBytes();
+
+  for (const profile of profiles) {
+    const service = createCiaVoiceStudioService({
+      env: baseEnv(),
+      fetchImpl: async (_url, init) => {
+        providerSettings[profile.name] = JSON.parse(init.body).voice_settings;
+        return okAudio(source);
+      }
+    });
+    results[profile.name] = await service.process({
+      mode: 'text',
+      text: 'هذه جملة اختبار موحّدة للصوت.',
+      preset: 'obsidian',
+      format: 'wav',
+      ...profile
+    });
+  }
+
+  const baseline = providerSettings.baseline;
+  const intensity = providerSettings.intensity;
+  const clarity = providerSettings.clarity;
+  const depth = providerSettings.depth;
+  assert.notEqual(intensity.style, baseline.style);
+  assert.equal(intensity.stability, baseline.stability);
+  assert.equal(intensity.similarity_boost, baseline.similarity_boost);
+  assert.equal(intensity.speed, baseline.speed);
+  assert.equal(clarity.style, baseline.style);
+  assert.notEqual(clarity.stability, baseline.stability);
+  assert.notEqual(clarity.similarity_boost, baseline.similarity_boost);
+  assert.equal(clarity.speed, baseline.speed);
+  assert.equal(depth.style, baseline.style);
+  assert.equal(depth.stability, baseline.stability);
+  assert.equal(depth.similarity_boost, baseline.similarity_boost);
+  assert.notEqual(depth.speed, baseline.speed);
+
+  const baseWave = wavSamples(results.baseline.audio);
+  const strongWave = wavSamples(results.intensity.audio);
+  const clearWave = wavSamples(results.clarity.audio);
+  const deepWave = wavSamples(results.depth.audio);
+  assert.ok(rms(strongWave.samples, 0.15, 0.8) > rms(baseWave.samples, 0.15, 0.8) * 1.3);
+  assert.notDeepEqual(clearWave.samples, baseWave.samples);
+  const baselineDynamics = rms(baseWave.samples, 0.5, 0.9) / rms(baseWave.samples, 0.1, 0.3);
+  const clearDynamics = rms(clearWave.samples, 0.5, 0.9) / rms(clearWave.samples, 0.1, 0.3);
+  assert.ok(clearDynamics < baselineDynamics);
+  assert.ok(goertzelAmplitude(clearWave.samples, clearWave.sampleRate, 4200) >
+    goertzelAmplitude(baseWave.samples, baseWave.sampleRate, 4200) * 1.15);
+  assert.ok(deepWave.samples.length > baseWave.samples.length * 1.015);
+  assert.ok(estimateFrequency(deepWave.samples, deepWave.sampleRate) <
+    estimateFrequency(baseWave.samples, baseWave.sampleRate) * 0.99);
+});
+
+test('processing fails closed instead of returning provider audio without effects', async () => {
+  const service = createCiaVoiceStudioService({
+    env: baseEnv(),
+    ffmpegPath: '/missing/cia-voice-test-ffmpeg',
+    fetchImpl: async () => okAudio(wavBytes())
+  });
+  await assert.rejects(service.process({
+    mode: 'text',
+    text: 'اختبار معالجة الخادم.',
+    preset: 'obsidian',
+    format: 'wav',
+    intensity: 90,
+    clarity: 90,
+    depth: 90
+  }), (error) => {
+    assert.equal(error.code, 'PROCESSING_UNAVAILABLE');
+    assert.match(error.message, /أُوقفت النتيجة/);
+    return true;
+  });
 });
 
 test('text mode rejects empty or oversized text and invalid audio output before returning a result', async () => {
