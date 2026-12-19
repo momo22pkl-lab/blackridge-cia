@@ -5772,6 +5772,7 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
               <div class="audit-log-meta">#${esc(user.publicCode || '—')} · ${esc(user.rank || 'AGENT')} · ${esc(user.securityStatus || (user.suspended ? 'SUSPENDED' : 'RESTRICTED'))}</div>
               ${chief && user.suspensionReason ? `<div class="audit-log-details">${esc(user.suspensionReason)}</div>` : ''}
               ${chief ? `<button type="button" class="btn-main" data-security-restore="${esc(user.id)}" style="margin-top:8px;background:#166534;">استعادة بواسطة CIA CHIEF</button>` : ''}
+              ${chief && canPermanentlyDeleteDismissed(user) ? `<button type="button" class="btn-main" data-security-delete-member="${esc(user.id)}" data-member-name="${esc(user.name || '')}" data-member-code="${esc(user.publicCode || '')}" style="margin-top:8px;margin-right:6px;background:#7f1d1d;">حذف نهائي</button>` : ''}
             </div>`).join('')
           : '<div class="identity-meta" style="text-align:center;padding:14px;">لا توجد حسابات مقيّدة أو موقوفة ضمن صلاحيتك.</div>';
       }
@@ -5779,6 +5780,9 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
         button.onclick = () => restoreSecurityMember(button.dataset.securityRestore);
       });
       root.querySelectorAll('[data-security-delete-profanity]').forEach(button => {
+              root.querySelectorAll('[data-security-delete-member]').forEach(button => {
+        button.onclick = () => openPermanentDeleteDialog(button.dataset.securityDeleteMember, button.dataset.memberName, button.dataset.memberCode);
+      });
         button.onclick = () => deleteProfanityIncidentFromPanel(button.dataset.securityDeleteProfanity);
       });
       root.querySelectorAll('[data-security-delete-own-reason]').forEach(button => {
@@ -5818,7 +5822,91 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
         loadSecurityCenter();
       });
     }
+    function canPermanentlyDeleteDismissed(member) {
+      return !!member && !!currentUser &&
+        normalizeRank(currentUser.rank) === 'CIA CHIEF' &&
+        member.id !== currentUser.id &&
+        normalizeRank(member.rank) !== 'CIA CHIEF' &&
+        member.suspended === true &&
+        member.activeService !== true;
+    }
 
+    function closePermanentDeleteDialog() {
+      const dialog = document.getElementById('permanent-delete-dialog');
+      if (dialog) dialog.remove();
+      document.removeEventListener('keydown', permanentDeleteDialogKeydown);
+    }
+
+    function permanentDeleteDialogKeydown(event) {
+      if (event.key === 'Escape') closePermanentDeleteDialog();
+    }
+
+    function openPermanentDeleteDialog(memberId, memberName, memberCode) {
+      if (!currentUser || normalizeRank(currentUser.rank) !== 'CIA CHIEF' || !memberId) return;
+      closePermanentDeleteDialog();
+      const overlay = document.createElement('div');
+      overlay.id = 'permanent-delete-dialog';
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
+      overlay.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:16px;';
+      const box = document.createElement('div');
+      box.style.cssText = 'max-width:420px;width:100%;background:#0b1118;border:1px solid var(--red-alert);border-radius:8px;padding:18px;color:var(--text-bright);direction:rtl;text-align:right;';
+      const title = document.createElement('div');
+      title.style.cssText = 'font-weight:900;color:var(--red-alert);margin-bottom:10px;';
+      title.textContent = 'تأكيد الحذف النهائي';
+      const body = document.createElement('div');
+      body.style.cssText = 'font-size:.85rem;line-height:1.8;';
+      const label = (memberName || 'عضو') + (memberCode ? ' (#' + memberCode + ')' : '');
+      body.textContent = 'سيتم حذف سجل العضو المفصول «' + label + '» نهائيًا من قاعدة البيانات، ولا يمكن التراجع عن هذا الإجراء. تبقى التقارير والسجلات الأخرى كما هي. هل تريد المتابعة؟';
+      const status = document.createElement('div');
+      status.style.cssText = 'min-height:18px;margin-top:8px;font-size:.75rem;color:var(--red-alert);';
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;gap:8px;justify-content:flex-start;margin-top:14px;';
+      const confirmBtn = document.createElement('button');
+      confirmBtn.type = 'button';
+      confirmBtn.textContent = 'تأكيد الحذف النهائي';
+      confirmBtn.style.cssText = 'padding:7px 12px;background:var(--red-alert);color:#fff;border:none;border-radius:4px;font-weight:bold;cursor:pointer;';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = 'إلغاء';
+      cancelBtn.style.cssText = 'padding:7px 12px;background:#131b24;color:var(--text-bright);border:1px solid #596474;border-radius:4px;cursor:pointer;';
+      cancelBtn.onclick = closePermanentDeleteDialog;
+      confirmBtn.onclick = function() {
+        if (!ciaSocket || !ciaSocket.connected) { status.textContent = 'الاتصال بالسيرفر غير متاح.'; return; }
+        confirmBtn.disabled = true;
+        cancelBtn.disabled = true;
+        status.textContent = 'جارٍ الحذف...';
+        ciaSocket.emit('admin:deleteDismissedMember', { memberId: memberId, confirmed: true }, function(result) {
+          if (!result || !result.ok) {
+            confirmBtn.disabled = false;
+            cancelBtn.disabled = false;
+            status.textContent = (result && result.message) || 'تعذر حذف العضو.';
+            return;
+          }
+          closePermanentDeleteDialog();
+          if (typeof renderChiefPanel === 'function') renderChiefPanel();
+          if (typeof loadSecurityCenter === 'function') loadSecurityCenter();
+        });
+      };
+      overlay.addEventListener('click', function(event) { if (event.target === overlay) closePermanentDeleteDialog(); });
+      document.addEventListener('keydown', permanentDeleteDialogKeydown);
+      actions.appendChild(confirmBtn);
+      actions.appendChild(cancelBtn);
+      box.appendChild(title);
+      box.appendChild(body);
+      box.appendChild(status);
+      box.appendChild(actions);
+      overlay.appendChild(box);
+      document.body.appendChild(overlay);
+      cancelBtn.focus();
+    }
+
+    function permanentDeleteMemberAt(index) {
+      const member = registeredUsers[index];
+      if (!canPermanentlyDeleteDismissed(member)) return;
+      openPermanentDeleteDialog(member.id, member.name, member.publicCode);
+    }
+    
     function restoreSecurityMember(userId) {
       if (!currentUser || normalizeRank(currentUser.rank) !== 'CIA CHIEF' || !ciaSocket || !ciaSocket.connected) return;
       if (!confirm('سيُرفع الإيقاف الأمني، لكن الحساب سيبقى خارج الخدمة حتى يبدأ العضو الخدمة بنفسه. تأكيد الاستعادة؟')) return;
@@ -8935,7 +9023,8 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
           const canChangeTargetRank = u.id !== (currentUser && currentUser.id) && (actorRank === 'CIA CHIEF' && normalizedRank !== 'CIA CHIEF' || actorRank === 'SUPREME COMMANDER' && !['CIA CHIEF','SUPREME COMMANDER'].includes(normalizedRank));
           const rankButton = canChangeTargetRank ? '<button type="button" onclick="manageRank(' + index + ')" style="padding:3px 6px;background:var(--cyan-glow);color:#000;font-weight:bold;border:none;cursor:pointer;border-radius:3px;">ترقية / تنزيل</button>' : '';
           const kickButton = canManageTarget ? '<button type="button" onclick="kickMember(' + index + ')" title="فصل العضو مع الاحتفاظ ببياناته" style="padding:3px 6px;background:var(--red-alert);color:#fff;border:none;cursor:pointer;border-radius:3px;">فصل من الخدمة</button>' : '';
-          const serviceButton = u.status === 'مفصول' ? (actorRank === 'CIA CHIEF' ? '<button type="button" onclick="reactivateMember(' + index + ')" style="padding:3px 6px;background:var(--green-status);color:#000;font-weight:bold;border:none;cursor:pointer;border-radius:3px;">استعادة أمنية</button>' : '') : rankButton + ' ' + kickButton;
+          const permanentDeleteButton = canPermanentlyDeleteDismissed(u) ? '<button type="button" onclick="permanentDeleteMemberAt(' + index + ')" style="padding:3px 6px;background:#7f1d1d;color:#fff;font-weight:bold;border:1px solid var(--red-alert);cursor:pointer;border-radius:3px;margin-right:3px;">حذف نهائي</button>' : '';
+          const serviceButton = u.status === 'مفصول' ? (actorRank === 'CIA CHIEF' ? '<button type="button" onclick="reactivateMember(' + index + ')" style="padding:3px 6px;background:var(--green-status);color:#000;font-weight:bold;border:none;cursor:pointer;border-radius:3px;">استعادة أمنية</button>' + permanentDeleteButton : '') : rankButton + ' ' + kickButton;
           const codeCell = u.publicCode ? '#' + esc(u.publicCode) : '<span style="color:var(--primary-gold);">بانتظار اعتماد الخدمة</span>';
           return '<tr><td style="font-weight:bold;color:var(--cyan-glow);">' + codeCell + '</td><td>' + esc(u.name) + '</td><td><span class="badge-rank ' + getRankBadge(normalizedRank) + '">' + esc(getRankLabel(normalizedRank)) + '</span></td><td>' + (u.online ? '<span class="presence-online">متصل</span>' : '<span class="presence-offline">غير متصل</span>') + '</td><td>' + editCodeBtn + ' ' + serviceButton + '</td></tr>';
         }).join('');
