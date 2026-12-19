@@ -2423,6 +2423,17 @@ function canManageMember(
 
   return false;
 }
+function isDismissedMember(user) {
+  return !!user &&
+    user.suspended === true &&
+    user.activeService !== true &&
+    !isPrimaryChief(user) &&
+    normalizeRank(user.rank) !== 'CIA CHIEF';
+}
+
+function canPermanentlyDeleteMember(actor) {
+  return !!actor && canRestoreSecurityMember(actor);
+}
 
 function canChangeRank(
   actor,
@@ -11022,7 +11033,57 @@ socket.on('member:saveIdentity', (payload, cb) => {
       emitState();
       return ok(cb, { action: 'kick', user: publicUser(target, actor) });
     });
+    socket.on('admin:deleteDismissedMember', async (payload, cb) => {
+      const actor = requireAuthenticatedUser(socket);
+      if (!actor) return no(cb, 'يجب تسجيل الدخول إلى الحساب أولاً.');
+      const targetId = clean(payload?.memberId || payload?.userId, 120);
+      const target = targetId ? getUserById(targetId) : null;
+      if (!canPermanentlyDeleteMember(actor)) {
+        addAuditLog('محاولة حذف نهائي مرفوضة', actor, target, 'صلاحية الحذف النهائي لـ CIA CHIEF فقط.');
+        saveState();
+        return no(cb, 'لا تملك صلاحية الحذف النهائي للأعضاء المفصولين.');
+      }
+      if (payload?.confirmed !== true) return no(cb, 'يجب تأكيد الحذف النهائي أولاً.');
+      if (!target) return no(cb, 'الشخصية غير موجودة.');
+      if (target.id === actor.id) return no(cb, 'لا يمكن حذف حسابك بهذه العملية.');
+      if (isPrimaryChief(target) || normalizeRank(target.rank) === 'CIA CHIEF') {
+        return no(cb, 'لا يمكن حذف حساب CIA CHIEF.');
+      }
+      if (!isDismissedMember(target)) {
+        return no(cb, 'لا يمكن حذف عضو نشط. الحذف النهائي متاح للأعضاء المفصولين فقط.');
+      }
 
+      const users = Array.isArray(state.cia_users) ? state.cia_users : [];
+      const index = users.findIndex((user) => user.id === target.id);
+      if (index === -1) return no(cb, 'الشخصية غير موجودة.');
+      const removed = users[index];
+      const removedSnapshot = { id: removed.id, name: removed.name, publicCode: removed.publicCode };
+      const previousAuditLogs = [...(state.cia_audit_logs || [])];
+
+      users.splice(index, 1);
+      try {
+        addAuditLog('حذف نهائي لعضو مفصول', actor, removedSnapshot,
+          'تم حذف سجل العضو المفصول نهائيًا من قاعدة البيانات مع الإبقاء على بقية السجلات.');
+        await saveState();
+        if (stateStore) await stateStore.flush();
+      } catch (error) {
+        users.splice(index, 0, removed);
+        state.cia_audit_logs = previousAuditLogs;
+        console.error('[BLACK RIDGE] Permanent member deletion failed to persist:', error && error.message || error);
+        return no(cb, 'تعذر حفظ الحذف في قاعدة البيانات. لم يتم حذف العضو.');
+      }
+
+      for (const socketId of [...(sessions.get(removed.id) || [])]) {
+        const targetSocket = io.sockets.sockets.get(socketId);
+        if (targetSocket) targetSocket.disconnect(true);
+      }
+      sessions.delete(removed.id);
+      emitState();
+      const result = ok(cb, { action: 'delete', memberId: removed.id });
+      socket.emit('admin:member:result', result);
+      return result;
+    });
+    
     socket.on('radio:text', async (payload, cb) => {
       const actor = requireSocketUser(socket);
       if (!actor) return no(cb, 'يجب تسجيل الدخول.');
