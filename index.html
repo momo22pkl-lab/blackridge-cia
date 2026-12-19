@@ -5779,10 +5779,10 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
       root.querySelectorAll('[data-security-restore]').forEach(button => {
         button.onclick = () => restoreSecurityMember(button.dataset.securityRestore);
       });
-      root.querySelectorAll('[data-security-delete-profanity]').forEach(button => {
-              root.querySelectorAll('[data-security-delete-member]').forEach(button => {
+            root.querySelectorAll('[data-security-delete-member]').forEach(button => {
         button.onclick = () => openPermanentDeleteDialog(button.dataset.securityDeleteMember, button.dataset.memberName, button.dataset.memberCode);
       });
+      root.querySelectorAll('[data-security-delete-profanity]').forEach(button => {
         button.onclick = () => deleteProfanityIncidentFromPanel(button.dataset.securityDeleteProfanity);
       });
       root.querySelectorAll('[data-security-delete-own-reason]').forEach(button => {
