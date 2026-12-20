@@ -3109,6 +3109,7 @@ body.ibp-mode{overflow:hidden;background:#05070b!important;color:#e7edf5}body.ib
         <button type="button" onclick="changeOwnSecretCode()" style="padding:8px 12px;background:var(--primary-gold);color:#000;border:0;border-radius:5px;font-weight:bold;cursor:pointer;">تغيير كود دخولي</button>
         <button type="button" onclick="changeOwnPublicCode()" style="padding:8px 12px;margin-right:6px;background:#111827;color:var(--primary-gold);border:1px solid var(--primary-gold);border-radius:5px;font-weight:bold;cursor:pointer;">تغيير كودي العسكري</button>
         <button type="button" onclick="changeOwnHobbies()" style="padding:8px 12px;margin-right:6px;background:#111827;color:#fff;border:1px solid var(--cyan-glow);border-radius:5px;font-weight:bold;cursor:pointer;">تعديل بياناتي الإضافية</button>
+        <button type="button" id="site-name-change-btn" onclick="openSiteNameChanger()" style="display:none;padding:8px 12px;margin-right:6px;background:#111827;color:var(--primary-gold);border:1px solid var(--primary-gold);border-radius:5px;font-weight:bold;cursor:pointer;">تغيير اسم الموقع</button>
         <p class="secret-note">رمز الحفظ الرسمي مخصص للتأسيس فقط ولا يظهر في الدخول اليومي. كود الدخول هو الكود الشخصي الذي اختاره القائد ويمكن تغييره من هنا.</p>
       </div>
 
@@ -12717,5 +12718,6 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
   })();
   </script>
   <script src="/blackridge-cipher.js" defer></script>
+  <script src="/site-name-client.js" defer></script>
 </body>
 </html>
