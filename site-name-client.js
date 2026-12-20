@@ -18,11 +18,17 @@
     return el;
   }
 
+  // Only removes the window; the password typed in step 1 must survive the move to step 2.
+  function removeOverlay() {
+    if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    overlay = null;
+  }
+
+  // Real close (cancel / finished): forgets the password.
   function closeDialog() {
     password = '';
     saving = false;
-    if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
-    overlay = null;
+    removeOverlay();
   }
 
   var INPUT_STYLE = 'width:100%;box-sizing:border-box;padding:10px;margin:10px 0 6px;background:#0b1119;color:#fff;border:1px solid var(--primary-gold, #d4af37);border-radius:5px;font-size:.95rem;';
@@ -30,7 +36,7 @@
   var DARK_BUTTON = 'padding:8px 14px;margin-right:6px;background:#111827;color:var(--primary-gold, #d4af37);border:1px solid var(--primary-gold, #d4af37);border-radius:5px;font-weight:bold;cursor:pointer;';
 
   function openDialog(title, buildBody) {
-    closeDialog();
+    removeOverlay();
     overlay = make('div', 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:16px;');
     overlay.setAttribute('dir', 'rtl');
     var box = make('div', 'width:100%;max-width:420px;background:#0f1722;border:1px solid var(--primary-gold, #d4af37);border-radius:10px;padding:18px;color:#e5e7eb;');
