@@ -1,6 +1,7 @@
 'use strict';
 
 const { normalizePushEndpoint, WebPushStore } = require('./mobile-push-store');
+const siteName = require('./site-name');
 
 const PRIORITIES = new Set(['NORMAL', 'HIGH', 'CRITICAL']);
 const OFFICIAL_SUMMON_TYPE = 'OFFICIAL_SUMMON';
@@ -347,7 +348,7 @@ function registerMobilePushSocket(socket, context) {
     let circularNumber = '';
     const issuedAt = new Date().toISOString();
     const issuerName = clean(
-      actor.identity?.fullName || actor.name || actor.publicCode || 'BLACK RIDGE CIA',
+      actor.identity?.fullName || actor.name || actor.publicCode || (siteName.brandUpper() + ' CIA'),
       120
     );
     if (isStructuredNotification) {
@@ -378,7 +379,7 @@ function registerMobilePushSocket(socket, context) {
             recipient.identity?.fullName || recipient.name || recipient.publicCode || 'عضو',
             120
           ),
-          issuerOrganization: 'BLACK RIDGE CIA',
+          issuerOrganization: siteName.brandUpper() + ' CIA',
           sector: sector.name,
           subject,
           ...(isSecurityAlert ? { warningLevel: priority, severity: priority } : {}),
@@ -418,10 +419,10 @@ function registerMobilePushSocket(socket, context) {
             notificationId: notification.id,
             title,
             body: isOfficialSummon
-              ? `BLACK RIDGE CIA · الجهة: ${issuerName} · الموضوع: ${subject} — ${message}`.slice(0, 600)
+              ? `${siteName.brandUpper()} CIA · الجهة: ${issuerName} · الموضوع: ${subject} — ${message}`.slice(0, 600)
               : isSecurityAlert
                 ? `تحذير من ${issuerName} · المستوى: ${priority === 'CRITICAL' ? 'عاجل' : priority === 'HIGH' ? 'مرتفع' : 'عادي'} · الموضوع: ${subject} — ${message}`.slice(0, 600)
-                : `BLACK RIDGE CIA · الجهة: ${issuerName} · العنوان: ${subject} — ${message}`.slice(0, 600),
+                : `${siteName.brandUpper()} CIA · الجهة: ${issuerName} · العنوان: ${subject} — ${message}`.slice(0, 600),
             priority,
             sector: sector.name,
             issuedAt,

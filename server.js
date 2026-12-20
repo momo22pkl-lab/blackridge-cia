@@ -63,6 +63,7 @@ const {
 const { injectCiaCipherHubMarkup } = require('./cia-cipher-hub');
 const { injectCiaVoiceStudioMarkup, registerCiaVoiceStudioSocket } = require('./cia-voice-studio');
 const { injectCoverIdentityMarkup, registerCoverIdentitySocket } = require('./cover-identity');
+const siteName = require('./site-name');
 const { createRadioIceConfig } = require('./radio-ice-config');
 const { installSocketModerationBoundary } = require('./moderation-boundaries');
 const {
@@ -150,6 +151,8 @@ io.use((socket, next) => {
   next();
 });
 
+siteName.configureSiteName(() => (state && state.settings ? state.settings.siteName : ''));
+app.use(siteName.createSiteNameRewriter());
 app.use(express.json({ limit: '8mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use((req, res, next) => {
@@ -220,6 +223,7 @@ const publicAssets = Object.freeze({
   '/military-personnel-dossier-client.js': 'military-personnel-dossier-client.js',
   '/cover-identity.css': 'cover-identity.css',
   '/cover-identity-client.js': 'cover-identity-client.js',
+  '/site-name-client.js': 'site-name-client.js',
   '/blackridge-cipher.css': 'blackridge-cipher.css',
   '/blackridge-cipher.js': 'blackridge-cipher.js',
   '/cia-cipher-hub.css': 'cia-cipher-hub.css',
@@ -626,7 +630,7 @@ async function publishNotifications(recipients, details = {}) {
     id: makeId('NTF'),
     userId: user.id,
     type: clean(details.type || 'SYSTEM', 40).toUpperCase(),
-    title: clean(details.title || 'BLACK RIDGE INTELLIGENCE', 180),
+    title: clean(details.title || (siteName.brandUpper() + ' INTELLIGENCE'), 180),
     message: clean(details.message || '', ['WARNING', 'WARNING_RESPONSE', 'COMMAND_CIRCULAR'].includes(String(details.type || '').toUpperCase()) ? 3000 : 1000),
     priority,
     status: (sessions.get(user.id)?.size || 0) > 0 ? 'DELIVERED' : 'SENT',
@@ -3593,6 +3597,17 @@ io.on(
       saveState,
       ok,
       no
+    });
+
+    siteName.registerSiteNameSocket(socket, {
+      requireSocketUser,
+      isChief,
+      getState: () => state,
+      addAuditLog,
+      saveState,
+      ok,
+      no,
+      broadcast: (event, payload) => io.emit(event, payload)
     });
 
     registerMobilePushSocket(socket, {
