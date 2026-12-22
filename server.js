@@ -62,6 +62,8 @@ const {
 } = require('./puzzle-system');
 const { injectCiaCipherHubMarkup } = require('./cia-cipher-hub');
 const { injectCiaVoiceStudioMarkup, registerCiaVoiceStudioSocket } = require('./cia-voice-studio');
+const { injectVoiceRadioMarkup, registerVoiceRadioSocket } = require('./voice-radio');
+const { VoiceRadioStore } = require('./voice-radio-store');
 const { injectCoverIdentityMarkup, registerCoverIdentitySocket } = require('./cover-identity');
 const siteName = require('./site-name');
 const { createRadioIceConfig } = require('./radio-ice-config');
@@ -128,6 +130,7 @@ let stateStore = null;
 let notificationsStore = null;
 let mobilePushStore = null;
 let weaponArmoryStore = null;
+let voiceRadioStore = null;
 let wantedPersonsStore = null;
 let militaryPersonnelDossierStore = null;
 let puzzleStore = null;
@@ -230,6 +233,8 @@ const publicAssets = Object.freeze({
   '/cia-cipher-hub-client.js': 'cia-cipher-hub-client.js',
   '/cia-voice-studio.css': 'cia-voice-studio.css',
   '/cia-voice-studio-client.js': 'cia-voice-studio-client.js',
+  '/voice-radio.css': 'voice-radio.css',
+  '/voice-radio-client.js': 'voice-radio-client.js',
   '/sos-alert-sound.js': 'sos-alert-sound.js',
   '/radio-signal-policy.js': 'radio-signal-policy.js',
   '/radio-audio-health.js': 'radio-audio-health.js',
@@ -264,7 +269,7 @@ app.get(['/', '/index.html'], (req, res) => {
   try {
     if (appEntryHtml === null) appEntryHtml = fs.readFileSync(entryPoint, 'utf8');
     return res.status(200).type('html').send(
-      injectCiaVoiceStudioMarkup(injectCiaCipherHubMarkup(injectPuzzleMarkup(injectOsdSsoMarkup(injectMilitaryPersonnelDossierMarkup(injectWantedPersonsMarkup(injectCoverIdentityMarkup(injectWeaponArmoryMarkup(injectMobilePushMarkup(appEntryHtml)))))))))
+      injectVoiceRadioMarkup(injectCiaVoiceStudioMarkup(injectCiaCipherHubMarkup(injectPuzzleMarkup(injectOsdSsoMarkup(injectMilitaryPersonnelDossierMarkup(injectWantedPersonsMarkup(injectCoverIdentityMarkup(injectWeaponArmoryMarkup(injectMobilePushMarkup(appEntryHtml))))))))))
     );
   } catch (_error) {
     return res.status(500).send('BLACK RIDGE CIA: index.html could not be loaded.');
@@ -11772,6 +11777,24 @@ io.on('connection', (socket) => {
   });
 });
 
+io.on('connection', (socket) => {
+  registerVoiceRadioSocket(socket, {
+    getStore: () => voiceRadioStore,
+    requireUser: () => requireSocketUser(socket),
+    isChief,
+    describeUser: (user) => ({
+      id: user.id,
+      name: clean(user.name, 120),
+      code: clean(user.publicCode, 60),
+      rank: rankLabel(user.rank)
+    }),
+    audit: async (action, actor, details) => {
+      addAuditLog(action, actor, null, details);
+      saveState();
+    }
+  });
+});
+
 /* =====================================================
    HTTP SERVER START
 ===================================================== */
@@ -11832,6 +11855,8 @@ async function initializePersistence() {
     await wantedPersonsStore.initialize();
     militaryPersonnelDossierStore = new MilitaryPersonnelDossierStore(postgresPool, { makeId });
     await militaryPersonnelDossierStore.initialize();
+    voiceRadioStore = new VoiceRadioStore(postgresPool, { makeId });
+    await voiceRadioStore.initialize();
     installPersistenceEmitBarriers();
     console.log('[BLACK RIDGE] PostgreSQL state store ready.');
     console.log('[BLACK RIDGE] PostgreSQL notification store ready.');
@@ -11845,6 +11870,7 @@ async function initializePersistence() {
   }
 
   weaponArmoryStore = null;
+  voiceRadioStore = null;
   wantedPersonsStore = null;
   militaryPersonnelDossierStore = null;
   puzzleStore = null;

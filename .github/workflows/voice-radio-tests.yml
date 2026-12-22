@@ -1,0 +1,41 @@
+name: Voice Radio tests
+
+# Runs automatically when you push to the radio branch or open a pull request.
+# It starts a throw-away PostgreSQL database, so the real concurrency test runs
+# without touching your production data.
+
+on:
+  push:
+    branches: [radio-voice]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: vradio_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      VRADIO_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/vradio_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - name: Install the personnel module's own dependencies (an existing test starts it)
+        run: npm install --prefix blackridge-personnel-module
+      - name: Voice radio tests (including real PostgreSQL)
+        run: node --test test/voice-radio.test.js test/voice-radio-postgres.test.js
+      - name: Whole project test suite
+        run: npm test
