@@ -33,6 +33,8 @@ jobs:
         with:
           node-version: 22
       - run: npm install
+      - name: Install the personnel module's own dependencies (an existing test starts it)
+        run: npm install --prefix blackridge-personnel-module
       - name: Voice radio tests (including real PostgreSQL)
         run: node --test test/voice-radio.test.js test/voice-radio-postgres.test.js
       - name: Whole project test suite
