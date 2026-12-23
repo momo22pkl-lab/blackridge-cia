@@ -762,6 +762,7 @@ function defaultSalaryForRank(rank) {
 }
 
 function canManageBank(actor, target) {
+  if (permissionCenter.granted(actor, 'bank.manage') && target && !isChief(target)) return true;
   if (!actor || !target) return false;
 
   if (isChief(actor)) return true;
@@ -8289,7 +8290,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
     socket.on('radio:admin:set-access-mode', (payload, cb) => {
       const actor = requireSocketUser(socket);
       if (!actor) return no(cb, 'يجب تسجيل الدخول.');
-      if (!isChief(actor)) return no(cb, 'تعديل صلاحيات الموجات متاح لـ CIA CHIEF فقط.');
+      if (!isChief(actor) && !permissionCenter.granted(actor, 'radio.admin')) return no(cb, 'تعديل صلاحيات الموجات متاح لـ CIA CHIEF فقط.');
       const channel = findCustomRadioChannelById(payload?.channel);
       if (!channel) return no(cb, 'الموجة المخصصة غير موجودة.');
       const accessMode = payload?.mode;
@@ -8305,7 +8306,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
     socket.on('radio:admin:update-allowlist', (payload, cb) => {
       const actor = requireSocketUser(socket);
       if (!actor) return no(cb, 'يجب تسجيل الدخول.');
-      if (!isChief(actor)) return no(cb, 'تعديل صلاحيات الموجات متاح لـ CIA CHIEF فقط.');
+      if (!isChief(actor) && !permissionCenter.granted(actor, 'radio.admin')) return no(cb, 'تعديل صلاحيات الموجات متاح لـ CIA CHIEF فقط.');
       const channel = findCustomRadioChannelById(payload?.channel);
       if (!channel) return no(cb, 'الموجة المخصصة غير موجودة.');
       const userId = clean(payload?.userId, 120);
@@ -8960,6 +8961,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
 
           if (
             !(
+              permissionCenter.granted(actor, 'sos.delete') ||
               isChief(actor) ||
               isSenior(actor) ||
               isHighCommander(actor)
@@ -10780,7 +10782,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
         }
 
         if (
-          !isChief(actor)
+          !isChief(actor) && !permissionCenter.granted(actor, 'operations.delete')
         ) {
           return no(
             cb,
@@ -11326,7 +11328,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
     socket.on('report:delete', (payload, cb) => {
       const actor = requireSocketUser(socket);
       if (!actor) return no(cb, 'يجب تسجيل الدخول.');
-      if (!isLeadership(actor)) return no(cb, 'حذف التقارير متاح لـ CIA CHIEF وSenior Commander CIA فقط.');
+      if (!isLeadership(actor) && !permissionCenter.granted(actor, 'reports.delete')) return no(cb, 'حذف التقارير متاح لـ CIA CHIEF وSenior Commander CIA فقط.');
       const id = clean(payload?.id || payload?.reportId, 200);
       const exists = state.cia_reports.some((report) => String(report.id) === String(id));
       if (!exists) return no(cb, 'التقرير غير موجود.');
@@ -11495,7 +11497,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
       if (!actor) return no(cb, 'يجب تسجيل الدخول.');
       const messageId = clean(payload?.messageId || payload?.id, 200);
       const admin = payload?.admin === true;
-      if (admin && !isLeadership(actor)) return no(cb, 'لا تملك صلاحية الحذف الإداري.');
+      if (admin && !isLeadership(actor) && !permissionCenter.granted(actor, 'chat.delete')) return no(cb, 'لا تملك صلاحية الحذف الإداري.');
       let removed = false;
       if (payload?.mode === 'private') {
         for (const key of Object.keys(state.cia_chats.private || {})) {
