@@ -227,6 +227,7 @@ const publicAssets = Object.freeze({
   '/military-personnel-dossier-client.js': 'military-personnel-dossier-client.js',
   '/cover-identity.css': 'cover-identity.css',
   '/cover-identity-client.js': 'cover-identity-client.js',
+  '/permission-center-client.js': 'permission-center-client.js',
   '/site-name-client.js': 'site-name-client.js',
   '/blackridge-cipher.css': 'blackridge-cipher.css',
   '/blackridge-cipher.js': 'blackridge-cipher.js',
@@ -2377,7 +2378,7 @@ const permissionCenter = createPermissionCenter({
 permissionCenter.route(app);
 
 io.on('connection', (socket) => {
-  permissionCenter.attach(socket, () => state.users);
+  permissionCenter.attach(socket, () => state.cia_users);
   socket.on('osd:sso:issue', (payload, callback) => {
     if (typeof callback !== 'function') return;
     const actor = requireAuthenticatedUser(socket);

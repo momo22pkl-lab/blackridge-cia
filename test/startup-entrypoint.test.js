@@ -41,6 +41,7 @@ test('the server does not expose the whole repository as static files', () => {
     '/sos-alert-sound.js',
     '/radio-signal-policy.js',
     '/radio-audio-health.js',
+    '/permission-center-client.js',
     '/sos-alert.mp3'
   ]) {
     assert.ok(serverSource.includes(publicPath), `expected explicit public route for ${publicPath}`);
