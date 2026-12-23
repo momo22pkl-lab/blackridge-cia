@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const root = path.join(__dirname, '..');
+const root = __dirname;
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const page = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 
@@ -18,7 +18,7 @@ test('field-report deletion is enforced by the server for CIA Chief and Senior C
   assert.notEqual(end, -1, 'field-report delete handler should end before duty events');
   const handler = server.slice(start, end);
   assert.match(handler, /const actor = requireSocketUser\(socket\)/);
-  assert.match(handler, /if \(!isLeadership\(actor\) && !permissionCenter\.granted\(actor, 'reports\.delete'\)\)/);
+  assert.match(handler, /if \(!isLeadership\(actor\)\)/);
   assert.match(handler, /CIA CHIEF وSenior Commander CIA فقط/);
 });
 

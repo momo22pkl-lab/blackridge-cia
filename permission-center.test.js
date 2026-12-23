@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createPermissionCenter } = require('../permission-center');
+const { createPermissionCenter } = require('./permission-center');
 
 function setup() {
   const chief = { id: 'chief', name: 'Chief', rank: 'CIA CHIEF' };
