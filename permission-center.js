@@ -9,7 +9,7 @@ const CATALOG = Object.freeze([
   Object.freeze({ key: 'operations.delete', system: 'العمليات', label: 'حذف عملية', events: 'operation:delete', grantable: false }),
   Object.freeze({ key: 'reports.create', system: 'التقارير', label: 'إنشاء تقرير', events: 'report:create', grantable: false }),
   Object.freeze({ key: 'reports.update', system: 'التقارير', label: 'تعديل تقرير', events: 'report:update', grantable: false }),
-  Object.freeze({ key: 'reports.delete', system: 'التقارير', label: 'حذف تقرير', events: 'report:delete', grantable: false }),
+  Object.freeze({ key: 'reports.delete', system: 'التقارير', label: 'حذف تقرير', events: 'report:delete', grantable: true }),
   Object.freeze({ key: 'cases.create', system: 'القضايا', label: 'إنشاء قضية', events: 'case:create', grantable: false }),
   Object.freeze({ key: 'cases.update', system: 'القضايا', label: 'تعديل قضية', events: 'case:update', grantable: false }),
   Object.freeze({ key: 'radio.join', system: 'الراديو', label: 'دخول الموجات', events: 'radio:join radio:setChannel', grantable: false }),

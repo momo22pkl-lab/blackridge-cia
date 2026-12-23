@@ -67,6 +67,7 @@ const { VoiceRadioStore } = require('./voice-radio-store');
 const { injectCoverIdentityMarkup, registerCoverIdentitySocket } = require('./cover-identity');
 const siteName = require('./site-name');
 const { createPermissionCenter } = require('./permission-center');
+const { canDeleteReport } = require('./report-permissions');
 const { createRadioIceConfig } = require('./radio-ice-config');
 const { installSocketModerationBoundary } = require('./moderation-boundaries');
 const {
@@ -2106,6 +2107,10 @@ function snapshot(viewer = null) {
 
     cia_reports:
       state.cia_reports || [],
+
+    reportPermissions: {
+      canDelete: canDeleteReport(viewer, { isChief, isLeadership, permissionCenter })
+    },
 
     cia_cases:
       state.cia_cases || [],
@@ -11328,7 +11333,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
     socket.on('report:delete', (payload, cb) => {
       const actor = requireSocketUser(socket);
       if (!actor) return no(cb, 'يجب تسجيل الدخول.');
-      if (!isLeadership(actor)) return no(cb, 'حذف التقارير متاح لـ CIA CHIEF وSenior Commander CIA فقط.');
+      if (!canDeleteReport(actor, { isChief, isLeadership, permissionCenter })) return no(cb, 'ليس لديك صلاحية حذف التقرير.');
       const id = clean(payload?.id || payload?.reportId, 200);
       const exists = state.cia_reports.some((report) => String(report.id) === String(id));
       if (!exists) return no(cb, 'التقرير غير موجود.');

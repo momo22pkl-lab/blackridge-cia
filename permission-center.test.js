@@ -32,6 +32,17 @@ test('permission center grants and denies scoped permissions with deny taking pr
   assert.equal(center.denied(member, 'battalions.manage'), false);
 });
 
+test('only the intended permission keys are grantable', () => {
+  const { handlers, chief } = setup();
+  let response;
+  handlers.get('perm:get')({}, (result) => { response = result; });
+  assert.equal(chief.rank, 'CIA CHIEF');
+  assert.deepEqual(
+    response.catalog.filter(({ grantable }) => grantable).map(({ key }) => key),
+    ['operations.manage', 'battalions.manage', 'reports.delete']
+  );
+});
+
 test('permission center denies non-chief administration and protects the chief account', () => {
   const { handlers, member, chief } = setup();
   let response;
