@@ -66,7 +66,6 @@ const { injectVoiceRadioMarkup, registerVoiceRadioSocket } = require('./voice-ra
 const { VoiceRadioStore } = require('./voice-radio-store');
 const { injectCoverIdentityMarkup, registerCoverIdentitySocket } = require('./cover-identity');
 const siteName = require('./site-name');
-const { createPermissionCenter } = require('./permission-center');
 const { createRadioIceConfig } = require('./radio-ice-config');
 const { installSocketModerationBoundary } = require('./moderation-boundaries');
 const {
@@ -886,7 +885,7 @@ const isLeadership = (user) =>
   isChief(user) || isSenior(user);
 
 const canManageOperations = (user) =>
-  !!user && !permissionCenter.denied(user, 'operations.manage') && (rankLevel(user.rank) >= 2 || permissionCenter.granted(user, 'operations.manage'));
+  !!user && rankLevel(user.rank) >= 2;
 
 function ensureBank(user) {
   if (!user.bank || typeof user.bank !== 'object') {
@@ -1826,7 +1825,7 @@ function sanitizeShared(key, value) {
 }
 
 
-function canManageIBPBattalions(actor) { return permissionCenter.granted(actor, 'battalions.manage') || ((isChief(actor) || isSenior(actor)) && !permissionCenter.denied(actor, 'battalions.manage')); }
+function canManageIBPBattalions(actor) { return isChief(actor) || isSenior(actor); }
 function ibpResolveCode(value) {
   const wanted = clean(value, 100).toUpperCase();
   return wanted ? state.cia_users.find((user) => clean(user.publicCode, 100).toUpperCase() === wanted) || null : null;
@@ -2364,20 +2363,7 @@ function requireAuthenticatedUser(socket) {
   return user;
 }
 
-const permissionCenter = createPermissionCenter({
-  getState: () => state,
-  save: () => saveState(),
-  isChief,
-  getActor: requireAuthenticatedUser,
-  notify: (user, actor, labels) => publishNotifications([user], {
-    type: 'SYSTEM', title: 'تحديث صلاحياتك', source: actor,
-    message: labels.length ? `صلاحياتك الإضافية الحالية: ${labels.join('، ')}` : 'تم تحديث صلاحياتك.'
-  })
-});
-permissionCenter.route(app);
-
 io.on('connection', (socket) => {
-  permissionCenter.attach(socket, () => state.users);
   socket.on('osd:sso:issue', (payload, callback) => {
     if (typeof callback !== 'function') return;
     const actor = requireAuthenticatedUser(socket);
