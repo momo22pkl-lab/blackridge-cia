@@ -6,8 +6,7 @@
   const date = v => new Date(v).toLocaleString('ar-u-nu-latn', { dateStyle: 'short', timeStyle: 'short' });
   const style = document.createElement('style');
   style.textContent = `
-  .pc-open{position:fixed;left:12px;bottom:80px;z-index:9998}
-  .pc-open,.pc button,.pc input,.pc select{font:inherit;color:#ece6d8;background:#0c0d0f;border:1px solid #3a3224;border-radius:8px;padding:9px 14px;cursor:pointer}
+  .pc button,.pc input,.pc select{font:inherit;color:#ece6d8;background:#0c0d0f;border:1px solid #3a3224;border-radius:8px;padding:9px 14px;cursor:pointer}
   dialog.pc{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:12px;border:0;background:#050506;color:#ece6d8;overflow:auto}
   .pc *{box-sizing:border-box}.pc h2,.pc h3{margin:0 0 10px;color:#e2bd6e}
   .pc-grid{display:grid;grid-template-columns:220px minmax(0,1fr) 250px;gap:12px}
@@ -24,12 +23,11 @@
   .pc input[type=checkbox]{appearance:none;width:42px;height:22px;padding:0;border-radius:20px;background:radial-gradient(circle at 11px 50%,#888 8px,#222 9px)}
   .pc input[type=checkbox]:checked{background:radial-gradient(circle at 31px 50%,#fff 8px,#c59a4b 9px)}
   @media(max-width:900px){.pc-grid{grid-template-columns:1fr}.pc nav button{display:inline-block;width:auto}}`;
-  const open = document.createElement('button');
-  open.className = 'pc-open';
-  open.textContent = '🛡 مركز الصلاحيات';
+  const open = document.getElementById('pc-nav');
+  if (!open) return;
   const root = document.createElement('dialog');
   root.className = 'pc'; root.dir = 'rtl';
-  document.head.append(style); document.body.append(open, root);
+  document.head.append(style); document.body.append(root);
   let d, view = 'members', uid = '', tid = '', draft, dirty = false;
 
   const load = () => {
