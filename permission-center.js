@@ -4,8 +4,34 @@ const crypto = require('node:crypto');
 
 const CATALOG = Object.freeze([
   Object.freeze({ key: 'operations.manage', system: 'العمليات', label: 'إدارة العمليات', grantable: true }),
-  Object.freeze({ key: 'battalions.manage', system: 'الكتائب', label: 'إدارة الكتائب', grantable: true })
-]);
+  Object.freeze({ key: 'battalions.manage', system: 'الكتائب', label: 'إدارة الكتائب', grantable: true }),
+  Object.freeze({ key: 'operations.note', system: 'العمليات', label: 'إضافة ملاحظة', events: 'operation:addNote', grantable: false }),
+  Object.freeze({ key: 'operations.delete', system: 'العمليات', label: 'حذف عملية', events: 'operation:delete', grantable: false }),
+  Object.freeze({ key: 'reports.create', system: 'التقارير', label: 'إنشاء تقرير', events: 'report:create', grantable: false }),
+  Object.freeze({ key: 'reports.update', system: 'التقارير', label: 'تعديل تقرير', events: 'report:update', grantable: false }),
+  Object.freeze({ key: 'reports.delete', system: 'التقارير', label: 'حذف تقرير', events: 'report:delete', grantable: false }),
+  Object.freeze({ key: 'cases.create', system: 'القضايا', label: 'إنشاء قضية', events: 'case:create', grantable: false }),
+  Object.freeze({ key: 'cases.update', system: 'القضايا', label: 'تعديل قضية', events: 'case:update', grantable: false }),
+  Object.freeze({ key: 'radio.join', system: 'الراديو', label: 'دخول الموجات', events: 'radio:join radio:setChannel', grantable: false }),
+  Object.freeze({ key: 'radio.send', system: 'الراديو', label: 'الإرسال', events: 'radio:message radio:text radio:code radio:ptt:start', grantable: false }),
+  Object.freeze({ key: 'radio.admin', system: 'الراديو', label: 'إدارة الموجات', events: 'radio:admin:set-access-mode radio:admin:update-allowlist', grantable: false }),
+  Object.freeze({ key: 'bank.view', system: 'البنك', label: 'عرض البنك', events: 'bank:get', grantable: false }),
+  Object.freeze({ key: 'bank.transact', system: 'البنك', label: 'إيداع وسحب واستلام راتب', events: 'bank:deposit bank:withdraw bank:claimSalary', grantable: false }),
+  Object.freeze({ key: 'bank.manage', system: 'البنك', label: 'إدارة الأرصدة والرواتب', events: 'bank:manage bank:setBalance bank:paySalary bank:freeze bank:toggleSalary bank:setSalary bank:setRankSalary', grantable: false }),
+  Object.freeze({ key: 'chat.send', system: 'المراسلات', label: 'إرسال الرسائل', events: 'chat:send chat:global chat:private', grantable: false }),
+  Object.freeze({ key: 'chat.delete', system: 'المراسلات', label: 'حذف الرسائل', events: 'chat:delete', grantable: false }),
+  Object.freeze({ key: 'sos.send', system: 'الطوارئ', label: 'إرسال SOS', events: 'sos:broadcast', grantable: false }),
+  Object.freeze({ key: 'sos.update', system: 'الطوارئ', label: 'تحديث حالة SOS', events: 'sos:updateStatus', grantable: false }),
+  Object.freeze({ key: 'sos.delete', system: 'الطوارئ', label: 'حذف SOS', events: 'sos:delete', grantable: false }),
+  Object.freeze({ key: 'cipher.use', system: 'التشفير', label: 'استخدام التشفير', events: 'cipher:inbox:send cipher:decoded morse:translate', grantable: false }),
+  Object.freeze({ key: 'map.view', system: 'الخريطة', label: 'عرض المواقع', events: 'map:listLocations', grantable: false }),
+  Object.freeze({ key: 'map.edit', system: 'الخريطة', label: 'تعديل المواقع', events: 'map:setLocation map:removeLocation', grantable: false }),
+  // events of the two grantable permissions, so that deny blocks them too
+].concat([]));
+const GRANTABLE = new Set(CATALOG.filter((p) => p.grantable).map((p) => p.key));
+const EVENTS = new Map(CATALOG.flatMap((p) => String(p.events || '').split(' ').map((e) => [e, p.key])));
+for (const e of 'operation:create operation:update operation:updateStatus operation:addMarker operation:addDrawing operation:agents'.split(' ')) EVENTS.set(e, 'operations.manage');
+for (const e of 'ibp:battalions:list ibp:battalion:save ibp:directory:list'.split(' ')) EVENTS.set(e, 'battalions.manage');
 const PERMISSION_KEYS = new Set(CATALOG.map(({ key }) => key));
 const MAX_AUDIT_ENTRIES = 200;
 const MAX_TITLES = 100;
@@ -96,12 +122,12 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
     store.audit.unshift({
       action,
       target,
+      by: actor.id,
       byName: String(actor.identity?.fullName || actor.name || '').slice(0, 120),
       at: new Date().toISOString(),
       before,
       after
     });
-    store.audit.length = Math.min(store.audit.length, MAX_AUDIT_ENTRIES);
   }
 
   function respond(cb, result) {
@@ -124,6 +150,12 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
     if (!socket || typeof socket.on !== 'function' || typeof getUsers !== 'function') {
       throw new TypeError('A Socket.IO socket and user provider are required.');
     }
+    if (typeof socket.use === 'function') {
+      socket.use(([event, ...args], next) => {
+        if (!denied(getActor(socket), EVENTS.get(event))) return next();
+        respond(args[args.length - 1], { ok: false, message: 'تم سحب هذه الصلاحية من حسابك.' });
+      });
+    }
     const onRequest = (handler) => (payload, cb) => {
       const actor = getActor(socket);
       if (!actor || !isChief(actor)) return respond(cb, { ok: false, message: 'إدارة الصلاحيات متاحة للقائد فقط.' });
@@ -142,7 +174,7 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
       const titles = Array.isArray(payload.titles)
         ? [...new Set(payload.titles.filter((titleId) => Object.prototype.hasOwnProperty.call(store.titles, titleId)))]
         : [];
-      const grant = uniqueKnownKeys(payload.grant);
+      const grant = uniqueKnownKeys(payload.grant, GRANTABLE);
       const deny = uniqueKnownKeys(payload.deny);
       const after = { titles, grant, deny };
       store.members[id] = after;
@@ -164,7 +196,7 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
         otherId !== id && String(title?.name || '').trim().toLocaleLowerCase() === name.toLocaleLowerCase());
       if (duplicate) return respond(cb, { ok: false, message: 'يوجد مسمى آخر بالاسم نفسه.' });
       const before = store.titles[id] ? { ...store.titles[id] } : null;
-      const after = { name, permissions: uniqueKnownKeys(payload.permissions) };
+      const after = { name, permissions: uniqueKnownKeys(payload.permissions, GRANTABLE) };
       store.titles[id] = after;
       for (const member of Object.values(store.members)) {
         if (member && Array.isArray(member.titles)) {
