@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const CATALOG = Object.freeze([
   Object.freeze({ key: 'operations.manage', system: 'العمليات', label: 'إدارة العمليات', grantable: true }),
   Object.freeze({ key: 'battalions.manage', system: 'الكتائب', label: 'إدارة الكتائب', grantable: true }),
+  Object.freeze({ key: 'permissions.manage', system: 'إدارة الصلاحيات', label: 'تفويض إدارة الصلاحيات', grantable: true }),
   Object.freeze({ key: 'operations.note', system: 'العمليات', label: 'إضافة ملاحظة', events: 'operation:addNote', grantable: false }),
   Object.freeze({ key: 'operations.delete', system: 'العمليات', label: 'حذف عملية', events: 'operation:delete', grantable: false }),
   Object.freeze({ key: 'reports.create', system: 'التقارير', label: 'إنشاء تقرير', events: 'report:create', grantable: false }),
@@ -29,6 +30,7 @@ const CATALOG = Object.freeze([
   // events of the two grantable permissions, so that deny blocks them too
 ].concat([]));
 const GRANTABLE = new Set(CATALOG.filter((p) => p.grantable).map((p) => p.key));
+const NON_DELEGATE_GRANTABLE = new Set([...GRANTABLE].filter((key) => key !== 'permissions.manage'));
 const EVENTS = new Map(CATALOG.flatMap((p) => String(p.events || '').split(' ').map((e) => [e, p.key])));
 for (const e of 'operation:create operation:update operation:updateStatus operation:addMarker operation:addDrawing operation:agents'.split(' ')) EVENTS.set(e, 'operations.manage');
 for (const e of 'ibp:battalions:list ibp:battalion:save ibp:directory:list'.split(' ')) EVENTS.set(e, 'battalions.manage');
@@ -55,6 +57,7 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
     }
     const store = state.permissionCenter;
     if (!store.members || typeof store.members !== 'object' || Array.isArray(store.members)) store.members = {};
+    if (!store.ranks || typeof store.ranks !== 'object' || Array.isArray(store.ranks)) store.ranks = {};
     if (!store.titles || typeof store.titles !== 'object' || Array.isArray(store.titles)) store.titles = {};
     if (!Array.isArray(store.audit)) store.audit = [];
     return store;
@@ -76,18 +79,37 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
   function granted(user, key) {
     if (!user || !PERMISSION_KEYS.has(key) || isChief(user)) return false;
     const member = memberRecord(user);
-    if (member.deny.includes(key)) return false;
+    const rank = data().ranks[String(user.rank || '')] || {};
+    if (member.deny.includes(key) || uniqueKnownKeys(rank.deny).includes(key)) return false;
     if (member.grant.includes(key)) return true;
+    if (key === 'permissions.manage') return false;
     const store = data();
-    return member.titles.some((id) => uniqueKnownKeys(store.titles[id]?.permissions).includes(key));
+    if (uniqueKnownKeys(rank.grant, GRANTABLE).includes(key)) return true;
+    return member.titles.some((id) => store.titles[id]?.active !== false &&
+      uniqueKnownKeys(store.titles[id]?.permissions, GRANTABLE).includes(key));
   }
 
   function denied(user, key) {
     if (!user || !PERMISSION_KEYS.has(key) || isChief(user)) return false;
-    return memberRecord(user).deny.includes(key);
+    const rank = data().ranks[String(user.rank || '')] || {};
+    return memberRecord(user).deny.includes(key) || uniqueKnownKeys(rank.deny).includes(key);
   }
 
-  function snapshot(users) {
+  function canManage(user) {
+    return !!user && (isChief(user) || granted(user, 'permissions.manage'));
+  }
+
+  function canManageOperations(user, rankLevel) {
+    return !!user && !denied(user, 'operations.manage') &&
+      (rankLevel(user.rank) >= 2 || granted(user, 'operations.manage'));
+  }
+
+  function canManageBattalions(user, isLeadership) {
+    return granted(user, 'battalions.manage') ||
+      (!!user && isLeadership(user) && !denied(user, 'battalions.manage'));
+  }
+
+  function snapshot(users, actor) {
     const store = data();
     const safeUsers = (Array.isArray(users) ? users : []).filter((user) => user && typeof user.id === 'string')
       .map((user) => ({
@@ -105,13 +127,35 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
     for (const [id, title] of Object.entries(store.titles)) {
       titles[id] = {
         name: String(title?.name || '').slice(0, 60),
-        permissions: uniqueKnownKeys(title?.permissions)
+        en: String(title?.en || '').slice(0, 60),
+        desc: String(title?.desc || '').slice(0, 300),
+        icon: String(title?.icon || '').slice(0, 12),
+        color: /^#[0-9a-f]{6}$/i.test(title?.color) ? title.color : '#e2bd6e',
+        active: title?.active !== false,
+        permissions: uniqueKnownKeys(title?.permissions, NON_DELEGATE_GRANTABLE)
+      };
+    }
+    const validRanks = new Set((Array.isArray(users) ? users : [])
+      .filter((user) => user && typeof user.rank === 'string' && !isChief(user))
+      .map((user) => user.rank));
+    const ranks = {};
+    for (const rank of validRanks) {
+      const current = store.ranks[rank] || {};
+      ranks[rank] = {
+        grant: uniqueKnownKeys(current.grant, NON_DELEGATE_GRANTABLE),
+        deny: uniqueKnownKeys(current.deny)
       };
     }
     return {
       users: safeUsers,
       members,
       titles,
+      ranks,
+      me: {
+        id: String(actor?.id || ''),
+        name: String(actor?.identity?.fullName || actor?.name || '').slice(0, 120),
+        chief: !!actor && isChief(actor)
+      },
       catalog: CATALOG,
       audit: store.audit.slice(0, MAX_AUDIT_ENTRIES)
     };
@@ -156,17 +200,46 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
         respond(args[args.length - 1], { ok: false, message: 'تم سحب هذه الصلاحية من حسابك.' });
       });
     }
+    socket.on('perm:whoami', (_payload, cb) => {
+      const actor = getActor(socket);
+      return respond(cb, canManage(actor) ? { ok: true } : { ok: false });
+    });
     const onRequest = (handler) => (payload, cb) => {
       const actor = getActor(socket);
-      if (!actor || !isChief(actor)) return respond(cb, { ok: false, message: 'إدارة الصلاحيات متاحة للقائد فقط.' });
+      if (!canManage(actor)) return respond(cb, { ok: false, message: 'إدارة الصلاحيات متاحة للقائد أو المفوضين منه فقط.' });
       return handler(actor, payload || {}, cb);
     };
-    socket.on('perm:get', onRequest((_actor, _payload, cb) => respond(cb, { ok: true, ...snapshot(getUsers()) })));
+    const onChiefRequest = (handler) => (payload, cb) => {
+      const actor = getActor(socket);
+      if (!actor || !isChief(actor)) return respond(cb, { ok: false, message: 'تعديل صلاحيات الرتب والمسميات متاح للقائد فقط.' });
+      return handler(actor, payload || {}, cb);
+    };
+    socket.on('perm:get', onRequest((actor, _payload, cb) => respond(cb, { ok: true, ...snapshot(getUsers(), actor) })));
+    socket.on('perm:rank:save', onChiefRequest(async (actor, payload, cb) => {
+      const rank = String(payload.rank || '').trim().slice(0, 80);
+      const users = getUsers();
+      const validRank = Array.isArray(users) && users.some((user) =>
+        user && user.rank === rank && !isChief(user));
+      if (!validRank) return respond(cb, { ok: false, message: 'الرتبة غير موجودة أو لا يمكن تعديلها.' });
+
+      const store = data();
+      const before = store.ranks[rank] || { grant: [], deny: [] };
+      const after = {
+        grant: uniqueKnownKeys(payload.grant, NON_DELEGATE_GRANTABLE),
+        deny: uniqueKnownKeys(payload.deny)
+      };
+      store.ranks[rank] = after;
+      recordAudit(actor, 'rank:save', rank, before, after);
+      await persist(cb, snapshot(users, actor));
+    }));
     socket.on('perm:member:save', onRequest(async (actor, payload, cb) => {
       const users = getUsers();
       const target = Array.isArray(users) ? users.find((user) => String(user?.id) === String(payload.userId || '')) : null;
       if (!target) return respond(cb, { ok: false, message: 'لم يتم العثور على العضو.' });
-      if (isChief(target)) return respond(cb, { ok: false, message: 'لا يمكن تعديل صلاحيات حساب القائد.' });
+      if (isChief(target) || (!isChief(actor) &&
+          (String(target.id) === String(actor.id) || granted(target, 'permissions.manage')))) {
+        return respond(cb, { ok: false, message: 'لا يمكن تعديل صلاحيات القائد أو حسابك أو حساب مفوض آخر.' });
+      }
 
       const store = data();
       const id = String(target.id);
@@ -174,16 +247,18 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
       const titles = Array.isArray(payload.titles)
         ? [...new Set(payload.titles.filter((titleId) => Object.prototype.hasOwnProperty.call(store.titles, titleId)))]
         : [];
-      const grant = uniqueKnownKeys(payload.grant, GRANTABLE);
+      const grant = uniqueKnownKeys(payload.grant, isChief(actor)
+        ? GRANTABLE
+        : new Set([...GRANTABLE].filter((key) => key !== 'permissions.manage')));
       const deny = uniqueKnownKeys(payload.deny);
       const after = { titles, grant, deny };
       store.members[id] = after;
       recordAudit(actor, 'member:save', id, before, after);
-      if (await persist(cb, snapshot(users))) {
+      if (await persist(cb, snapshot(users, actor))) {
         notify(target, actor, CATALOG.filter(({ key }) => granted(target, key)).map(({ label }) => label));
       }
     }));
-    socket.on('perm:title:save', onRequest(async (actor, payload, cb) => {
+    socket.on('perm:title:save', onChiefRequest(async (actor, payload, cb) => {
       const store = data();
       const id = String(payload.id || '') || crypto.randomUUID();
       if (!/^[\w-]{1,80}$/.test(id)) return respond(cb, { ok: false, message: 'معرّف المسمى غير صالح.' });
@@ -196,7 +271,15 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
         otherId !== id && String(title?.name || '').trim().toLocaleLowerCase() === name.toLocaleLowerCase());
       if (duplicate) return respond(cb, { ok: false, message: 'يوجد مسمى آخر بالاسم نفسه.' });
       const before = store.titles[id] ? { ...store.titles[id] } : null;
-      const after = { name, permissions: uniqueKnownKeys(payload.permissions, GRANTABLE) };
+      const after = {
+        name,
+        en: String(payload.en || '').trim().slice(0, 60),
+        desc: String(payload.desc || '').trim().slice(0, 300),
+        icon: String(payload.icon || '').trim().slice(0, 12),
+        color: /^#[0-9a-f]{6}$/i.test(payload.color) ? payload.color : '#e2bd6e',
+        active: payload.active !== false,
+        permissions: uniqueKnownKeys(payload.permissions, NON_DELEGATE_GRANTABLE)
+      };
       store.titles[id] = after;
       for (const member of Object.values(store.members)) {
         if (member && Array.isArray(member.titles)) {
@@ -205,9 +288,9 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
         }
       }
       recordAudit(actor, 'title:save', id, before, after);
-      await persist(cb, snapshot(getUsers()));
+      await persist(cb, snapshot(getUsers(), actor));
     }));
-    socket.on('perm:title:delete', onRequest(async (actor, payload, cb) => {
+    socket.on('perm:title:delete', onChiefRequest(async (actor, payload, cb) => {
       const id = String(payload.id || '');
       const store = data();
       if (!Object.prototype.hasOwnProperty.call(store.titles, id)) {
@@ -219,7 +302,7 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
         if (member && Array.isArray(member.titles)) member.titles = member.titles.filter((titleId) => titleId !== id);
       }
       recordAudit(actor, 'title:delete', id, before, null);
-      await persist(cb, snapshot(getUsers()));
+      await persist(cb, snapshot(getUsers(), actor));
     }));
   }
 
@@ -228,7 +311,7 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
     app.get('/api/permission-center/catalog', (_req, res) => res.json({ catalog: CATALOG }));
   }
 
-  return { attach, denied, granted, route };
+  return { attach, canManage, canManageBattalions, canManageOperations, denied, granted, route };
 }
 
 module.exports = { createPermissionCenter };

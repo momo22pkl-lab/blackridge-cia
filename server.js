@@ -888,8 +888,7 @@ function cipherInboxMessageForViewer(message, viewer) {
 const isLeadership = (user) =>
   isChief(user) || isSenior(user);
 
-const canManageOperations = (user) =>
-  !!user && !permissionCenter.denied(user, 'operations.manage') && (rankLevel(user.rank) >= 2 || permissionCenter.granted(user, 'operations.manage'));
+const canManageOperations = (user) => permissionCenter.canManageOperations(user, rankLevel);
 
 function ensureBank(user) {
   if (!user.bank || typeof user.bank !== 'object') {
@@ -1829,7 +1828,7 @@ function sanitizeShared(key, value) {
 }
 
 
-function canManageIBPBattalions(actor) { return permissionCenter.granted(actor, 'battalions.manage') || ((isChief(actor) || isSenior(actor)) && !permissionCenter.denied(actor, 'battalions.manage')); }
+function canManageIBPBattalions(actor) { return permissionCenter.canManageBattalions(actor, isLeadership); }
 function ibpResolveCode(value) {
   const wanted = clean(value, 100).toUpperCase();
   return wanted ? state.cia_users.find((user) => clean(user.publicCode, 100).toUpperCase() === wanted) || null : null;
