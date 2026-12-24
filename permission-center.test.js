@@ -39,7 +39,7 @@ test('only the intended permission keys are grantable', () => {
   assert.equal(chief.rank, 'CIA CHIEF');
   assert.deepEqual(
     response.catalog.filter(({ grantable }) => grantable).map(({ key }) => key),
-    ['operations.manage', 'battalions.manage', 'reports.delete']
+    ['operations.manage', 'battalions.manage', 'permissions.manage', 'reports.delete']
   );
 });
 

@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createPermissionCenter } = require('../permission-center');
+const { canDeleteReport } = require('../report-permissions');
 
 function setup(actorId = 'chief') {
   const chief = { id: 'chief', name: 'Chief', rank: 'CIA CHIEF' };
@@ -43,13 +44,20 @@ test('every grantable permission enables its real authorization guard only when 
   assert.deepEqual(permissions.map(({ key }) => key).sort(), [
     'battalions.manage',
     'operations.manage',
-    'permissions.manage'
+    'permissions.manage',
+    'reports.delete'
   ]);
   const leadership = (user) => user?.rank === 'CIA CHIEF';
+  const canDelete = () => canDeleteReport(member, {
+    isChief: () => false,
+    isLeadership: () => false,
+    permissionCenter: center
+  });
 
   assert.equal(center.canManageOperations(member, () => 0), false);
   assert.equal(center.canManageBattalions(member, leadership), false);
   assert.equal(center.canManage(member), false);
+  assert.equal(canDelete(), false);
 
   let response;
   await handlers.get('perm:member:save')({
@@ -60,6 +68,7 @@ test('every grantable permission enables its real authorization guard only when 
   assert.equal(center.canManageOperations(member, () => 0), true);
   assert.equal(center.canManageBattalions(member, leadership), true);
   assert.equal(center.canManage(member), true);
+  assert.equal(canDelete(), true);
 
   await handlers.get('perm:member:save')({
     userId: member.id,
@@ -70,6 +79,7 @@ test('every grantable permission enables its real authorization guard only when 
   assert.equal(center.canManageOperations(member, () => 0), false);
   assert.equal(center.canManageBattalions(member, leadership), false);
   assert.equal(center.canManage(member), false);
+  assert.equal(canDelete(), false);
 });
 
 test('explicit deny stops a real mapped socket action', () => {
@@ -96,7 +106,7 @@ test('permission center returns caller details and applies rank grants and denie
   }, (result) => { response = result; });
   assert.equal(response.ok, true);
   assert.deepEqual(response.ranks.AGENT, {
-    grant: ['operations.manage', 'battalions.manage'],
+    grant: ['operations.manage', 'battalions.manage', 'reports.delete'],
     deny: ['operations.manage', 'battalions.manage']
   });
   assert.equal(center.granted(member, 'operations.manage'), false);
