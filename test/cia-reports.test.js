@@ -9,7 +9,7 @@ const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const page = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 
-test('field-report deletion is enforced by the server for CIA Chief and Senior Commander only', () => {
+test('field-report deletion checks leadership and permission-center authorization on the server', () => {
   assert.match(server, /const isLeadership = \(user\) =>\s+isChief\(user\) \|\| isSenior\(user\);/);
 
   const start = server.indexOf("socket.on('report:delete'");
@@ -18,13 +18,12 @@ test('field-report deletion is enforced by the server for CIA Chief and Senior C
   assert.notEqual(end, -1, 'field-report delete handler should end before duty events');
   const handler = server.slice(start, end);
   assert.match(handler, /const actor = requireSocketUser\(socket\)/);
-  assert.match(handler, /if \(!isLeadership\(actor\)\)/);
-  assert.match(handler, /CIA CHIEF وSenior Commander CIA فقط/);
+  assert.match(handler, /canDeleteReport\(actor, \{ isChief, isLeadership, permissionCenter \}\)/);
 });
 
-test('field-report UI shows delete only to the two authorized command ranks', () => {
-  assert.match(page, /const leadership = currentUser && \['CIA CHIEF','SUPREME COMMANDER'\]\.includes\(normalizeRank\(currentUser\.rank\)\)/);
-  assert.match(page, /\$\{leadership \? `<button type="button" onclick="deleteReport/);
+test('field-report UI shows delete when server confirms the current permission', () => {
+  assert.match(page, /reportDeleteAllowed = state\.reportPermissions\?\.canDelete === true/);
+  assert.match(page, /\$\{reportDeleteAllowed \? `<button type="button" onclick="deleteReport/);
 });
 
 test('report images have a safe download link with cross-origin fallback', () => {
