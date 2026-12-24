@@ -1,5 +1,5 @@
 (() => {
-  const s = typeof socket !== 'undefined' ? socket : window.socket;
+  const s = window.blackRidgeSocket;
   if (!s) return;
   const $ = q => root.querySelector(q);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
