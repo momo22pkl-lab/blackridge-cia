@@ -31,7 +31,9 @@
   .pc .pc-ctl .pc-no{padding:0 4px;border:0;background:none;opacity:.25}.pc .pc-ctl .pc-no.on{opacity:1}
   .pc .pc-ctl .pc-sw{width:44px;height:23px;padding:0;border-radius:20px;background:radial-gradient(circle at calc(100% - 11px) 50%,#999 8px,#24242a 9px)}
   .pc .pc-ctl .pc-sw[aria-checked=true]{background:radial-gradient(circle at 11px 50%,#fff 8px,#c59a4b 9px)}
-  @media(max-width:900px){.pc-grid{grid-template-columns:1fr}.pc nav{order:-1}.pc aside{order:1}.pc nav p,.pc nav svg,.pc .pc-tabs{display:none}.pc nav button{display:inline-block;width:auto;padding:8px}}`;
+  @media(max-width:900px){.pc-grid{grid-template-columns:1fr}.pc nav{order:-1}.pc aside{order:1}.pc nav p,.pc nav svg,.pc .pc-tabs{display:none}.pc nav button{display:inline-block;width:auto;padding:8px}}
+  .pc-sw:disabled{opacity:1}.pc [data-p]>span:first-child{overflow-wrap:anywhere;min-width:0}
+  @media(orientation:portrait),(max-width:900px){.pc-grid{grid-template-columns:minmax(0,1fr)}.pc-cards{grid-template-columns:minmax(0,1fr)}.pc nav{order:-1}.pc aside{order:1}.pc nav p,.pc nav svg,.pc .pc-tabs{display:none}}`;
   const open = document.getElementById('pc-nav');
   if (!open) return;
   const root = document.createElement('dialog');
@@ -63,29 +65,29 @@
   function control(p) {
     if (view === 'titles') return `<input type="checkbox" data-tp="${p.key}" aria-label="${esc(p.label)}"${draft.permissions.includes(p.key) ? ' checked' : ''}>`;
     const no = draft.deny.includes(p.key), yes = draft.grant.includes(p.key);
-    return `<span class="pc-ctl"><button class="pc-no${no ? ' on' : ''}" data-set="${no ? '' : 'deny'}" data-key="${p.key}" title="منع" aria-label="منع ${esc(p.label)}">⛔</button>
+    return `<span class="pc-ctl"><button class="pc-no${no ? ' on' : ''}" data-set="${no ? '' : 'deny'}" data-key="${p.key}" title="منع" aria-label="منع ${esc(p.label)}">منع</button>
       <button role="switch" aria-checked="${yes}" aria-label="منح ${esc(p.label)}" class="pc-sw" data-set="${yes ? '' : 'grant'}" data-key="${p.key}"${p.grantable ? '' : ' disabled title="المنح غير مربوط بعد"'}></button></span>`;
   }
-  const icons = { 'العمليات': '🎯', 'الكتائب': '🎖', 'التقارير': '📊', 'القضايا': '🗂', 'الراديو': '📻', 'البنك': '🏦', 'المراسلات': '💬', 'الطوارئ': '🚨', 'التشفير': '🔐', 'الخريطة': '🗺', 'إدارة الصلاحيات': '🛡' };
+  const icons = { 'العمليات': '', 'الكتائب': '', 'التقارير': '', 'القضايا': '', 'الراديو': '', 'البنك': '', 'المراسلات': '', 'الطوارئ': '', 'التشفير': '', 'الخريطة': '', 'إدارة الصلاحيات': '' };
   function cards() {
     const list = d.catalog.filter(p => view === 'members' ? d.me.chief || p.key !== 'permissions.manage' : p.key !== 'permissions.manage' && (view === 'ranks' || p.grantable));
-    return `<div class="pc-cards">${[...new Set(list.map(p => p.system))].map(sys => `<details class="pc-box" data-sys="${sys}" open><summary>${icons[sys] || '🛡'} ${sys}</summary>
+    return `<div class="pc-cards">${[...new Set(list.map(p => p.system))].map(sys => `<details class="pc-box" data-sys="${sys}" open><summary>${icons[sys] || ''} ${sys}</summary>
       ${list.filter(p => p.system === sys).map(p => `<div class="pc-row pc-perm" data-p><span>${p.label}</span>${control(p)}</div>`).join('')}</details>`).join('')}</div>`;
   }
-  const actions = () => `<div class="pc-box pc-row"><button class="gold" data-a="save">✓ حفظ التغييرات</button><button data-a="undo">↺ إلغاء التغييرات</button></div>`;
-  const tools = () => `<div class="pc-box pc-row"><input data-q placeholder="ابحث عن صلاحية"><span><button data-a="all">تحديد الكل</button> <button data-a="none">إلغاء الكل</button></span></div>`;
+  const actions = () => `<div class="pc-box pc-row"><button class="gold" data-a="save">حفظ التغييرات</button><button data-a="undo">إلغاء التغييرات</button></div>`;
+  const tools = () => `<div class="pc-box pc-row"><b>الصلاحيات</b><span><button data-a="all">تحديد الكل</button> <button data-a="none">إلغاء الكل</button></span></div>`;
 
   function memberView() {
     const u = d.users.find(x => x.id === uid);
     return `<div class="pc-box"><h3>اختيار العضو</h3><input data-find placeholder="البحث بالاسم أو الكود العسكري">
       <select data-u><option value="">اختر عضواً</option>${d.users.map(x => `<option value="${esc(x.id)}"${x.id === uid ? ' selected' : ''}>${esc(x.name)} | ${esc(x.code)} | ${esc(x.rank)}</option>`).join('')}</select></div>
       ${u ? `<div class="pc-box pc-row"><span class="pc-face">${esc(u.name?.[0])}</span><div><h2>${esc(u.name)}</h2>${esc(u.code)} <b>${esc(u.rank)}</b></div>
-        <div><h3>الصلاحيات الإضافية</h3>${d.catalog.map(p => { const from = draft.deny.includes(p.key) ? '' : [draft.grant.includes(p.key) && 'فردي', ...draft.titles.filter(t => d.titles[t]?.permissions.includes(p.key)).map(t => d.titles[t].name), d.ranks[u.rank]?.grant.includes(p.key) && !d.ranks[u.rank]?.deny.includes(p.key) && 'الرتبة'].filter(Boolean).join('، '); return from ? `<div>✅ ${p.label} <small>(${esc(from)})</small></div>` : ''; }).join('') || 'لا توجد'}</div></div>
+        <div><h3>الصلاحيات الإضافية</h3>${d.catalog.map(p => { const from = draft.deny.includes(p.key) ? '' : [draft.grant.includes(p.key) && 'فردي', ...draft.titles.filter(t => d.titles[t]?.permissions.includes(p.key)).map(t => d.titles[t].name), d.ranks[u.rank]?.grant.includes(p.key) && !d.ranks[u.rank]?.deny.includes(p.key) && 'الرتبة'].filter(Boolean).join('، '); return from ? `<div>${p.label} <small>(${esc(from)})</small></div>` : ''; }).join('') || 'لا توجد'}</div></div>
       <div class="pc-box pc-row"><b>المسميات</b>${Object.entries(d.titles).map(([i, t]) => `<label><input type="checkbox" data-mt="${i}"${draft.titles.includes(i) ? ' checked' : ''}> ${esc(t.name)}</label>`).join('') || 'أنشئ مسمى أولاً'}</div>
       ${tools()}${cards()}${actions()}` : ''}`;
   }
   const count = id => d.users.filter(u => d.members[u.id]?.titles.includes(id)).length;
-  const titlesView = () => `<div class="pc-cards">${Object.entries(d.titles).map(([i, t]) => `<button data-title="${i}" class="pc-box" style="border-color:${esc(t.color || '#3a3224')};${i === tid ? 'outline:2px solid #e2bd6e;' : ''}opacity:${t.active === false ? .5 : 1}">${esc(t.icon || '💼')} ${esc(t.name)}<br><small>${esc(t.en)} · ${count(i)} عضو</small></button>`).join('')}<button data-title="" class="pc-box">+ مسمى جديد</button></div>
+  const titlesView = () => `<div class="pc-cards">${Object.entries(d.titles).map(([i, t]) => `<button data-title="${i}" class="pc-box" style="border-color:${esc(t.color || '#3a3224')};${i === tid ? 'outline:2px solid #e2bd6e;' : ''}opacity:${t.active === false ? .5 : 1}">${esc(t.icon || '')} ${esc(t.name)}<br><small>${esc(t.en)} · ${count(i)} عضو</small></button>`).join('')}<button data-title="" class="pc-box">+ مسمى جديد</button></div>
     <div class="pc-box pc-row">${[['name', 'الاسم بالعربية'], ['en', 'الاسم الرسمي بالإنجليزية'], ['desc', 'وصف الوظيفة'], ['icon', 'الرمز']].map(([f, l]) => `<input data-f="${f}" placeholder="${l}" value="${esc(draft[f])}">`).join('')}
     <label>اللون <input type="color" data-f="color" value="${esc(draft.color)}"></label><label>مفعّل <input type="checkbox" data-f="active"${draft.active ? ' checked' : ''}></label>${tid ? '<button data-a="del">حذف المسمى</button>' : ''}</div>${tools()}${cards()}${actions()}`;
 
@@ -99,15 +101,15 @@
     const shut = [...root.querySelectorAll('[data-sys]:not([open])')].map(x => x.dataset.sys);
     const top = root.scrollTop;
     const last = [...d.audit].find(a => view !== 'members' || !uid || a.target === uid);
-    const nav = [['members', '👤 توزيع الأعضاء والصلاحيات الفردية'], ...(d.me.chief ? [['ranks', '🎖 صلاحيات الرتب'], ['titles', '💼 المسميات وصلاحياتها']] : []), ['log', '🕘 سجل الصلاحيات']];
+    const nav = [['members', 'توزيع الأعضاء والصلاحيات الفردية'], ...(d.me.chief ? [['ranks', 'صلاحيات الرتب'], ['titles', 'المسميات وصلاحياتها']] : []), ['log', 'سجل الصلاحيات']];
     const tabs = nav.map(([k, l]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('');
     const sky = [50, 90, 65, 130, 80, 110, 55, 150, 70, 95, 60].map((h, i) => `<rect x="${i * 20}" y="${160 - h}" width="17" height="${h}"/>`).join('');
-    root.innerHTML = `<header class="pc-box pc-row"><div class="pc-brand"><span class="pc-logo">★</span><div><h2>BLACKRIDGE CIA</h2><small>INTELLIGENCE • CONTROL • SECURITY</small></div></div>
-      <div class="pc-tabs">${tabs}</div><div class="pc-brand"><b>${esc(d.me.name)}</b><button data-a="close">✕</button></div></header>
-    <div class="pc-grid"><aside><div class="pc-box"><h3>ⓘ معلومات إضافية</h3><small>آخر تعديل بواسطة</small><br>${last ? `${esc(last.byName)}<br>${date(last.at)}` : 'لا يوجد'}</div>
+    root.innerHTML = `<header class="pc-box pc-row"><div class="pc-brand"><span class="pc-logo"></span><div><h2>BLACKRIDGE CIA</h2><small>INTELLIGENCE • CONTROL • SECURITY</small></div></div>
+      <div class="pc-tabs">${tabs}</div><div class="pc-brand"><b>${esc(d.me.name)}</b><button data-a="close">إغلاق</button></div></header>
+    <div class="pc-grid"><aside><div class="pc-box"><h3>معلومات إضافية</h3><small>آخر تعديل بواسطة</small><br>${last ? `${esc(last.byName)}<br>${date(last.at)}` : 'لا يوجد'}</div>
       <div class="pc-box"><h3>سجل الصلاحيات</h3>${d.audit.slice(0, 4).map(entry).join('') || 'لا يوجد'}</div></aside>
     <main>${view === 'log' ? `<div class="pc-box"><h3>سجل التدقيق</h3>${d.audit.map(entry).join('') || 'لا توجد عمليات بعد'}</div>` : view === 'titles' ? titlesView() : view === 'ranks' ? ranksView() : memberView()}</main>
-    <nav class="pc-box"><h2>🛡 مركز إدارة الصلاحيات</h2><small>Permissions Management</small><p>إدارة الصلاحيات بشكل فردي، ومنح أي عضو صلاحيات محددة بغض النظر عن رتبته.</p>${tabs}
+    <nav class="pc-box"><h2>مركز إدارة الصلاحيات</h2><small>Permissions Management</small><p>إدارة الصلاحيات بشكل فردي، ومنح أي عضو صلاحيات محددة بغض النظر عن رتبته.</p>${tabs}
       <svg viewBox="0 0 220 160" fill="#1b1a17" aria-hidden="true">${sky}</svg></nav></div>`;
     shut.forEach(n => $(`[data-sys="${n}"]`)?.removeAttribute('open'));
     root.scrollTop = top;

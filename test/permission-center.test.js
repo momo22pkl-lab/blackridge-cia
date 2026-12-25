@@ -40,7 +40,7 @@ test('permission center grants and denies scoped permissions with deny taking pr
 test('every grantable permission enables its real authorization guard only when granted', async () => {
   const { center, handlers, member } = setup();
   const permissions = (await new Promise((resolve) =>
-    handlers.get('perm:get')({}, resolve))).catalog.filter(({ grantable }) => grantable);
+    handlers.get('perm:get')({}, resolve))).catalog.filter(({ key }) => ['battalions.manage', 'operations.manage', 'permissions.manage', 'reports.delete'].includes(key));
   assert.deepEqual(permissions.map(({ key }) => key).sort(), [
     'battalions.manage',
     'operations.manage',

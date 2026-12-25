@@ -66,7 +66,7 @@ const { injectVoiceRadioMarkup, registerVoiceRadioSocket } = require('./voice-ra
 const { VoiceRadioStore } = require('./voice-radio-store');
 const { injectCoverIdentityMarkup, registerCoverIdentitySocket } = require('./cover-identity');
 const siteName = require('./site-name');
-const { createPermissionCenter } = require('./permission-center');
+const { createPermissionCenter, elevated, elevation } = require('./permission-center');
 const { canDeleteReport } = require('./report-permissions');
 const { createRadioIceConfig } = require('./radio-ice-config');
 const { installSocketModerationBoundary } = require('./moderation-boundaries');
@@ -816,13 +816,13 @@ function canSetRankSalary(actor, rank) {
   return false;
 }
 
-const isChief = (user) =>
+const isChief = (user) => elevated(user) ||
   !!user && normalizeRank(user.rank) === 'CIA CHIEF';
 
-const isSenior = (user) =>
+const isSenior = (user) => elevated(user) ||
   !!user && normalizeRank(user.rank) === 'SUPREME COMMANDER';
 
-const isHighCommander = (user) =>
+const isHighCommander = (user) => elevated(user) ||
   !!user && normalizeRank(user.rank) === 'HIGH COMMANDER';
 
 const isMorseSupervisor = (user) =>
@@ -2042,6 +2042,10 @@ function emitIBPBattalionState() {
 }
 
 function snapshot(viewer = null) {
+  return elevation.exit(() => buildSnapshot(viewer));
+}
+
+function buildSnapshot(viewer) {
   return {
     cia_users:
       state.cia_users.map(
@@ -11664,7 +11668,7 @@ io.on('connection', (socket) => {
     const reply = typeof callback === 'function' ? callback : () => {};
     const actor = requireSocketUser(socket);
     if (!actor) return reply({ ok: false, message: 'Authentication is required to view intelligence.' });
-    const rank = rankLevel(actor.rank);
+    const rank = (elevated(actor) ? rankLevel('CIA CHIEF') : rankLevel(actor?.rank));
     const senior = isChief(actor) || isSenior(actor);
     const actorCode = clean(actor.publicCode, 100).toUpperCase();
     const allUnits = Array.isArray(state.cia_battalions) ? state.cia_battalions : [];
