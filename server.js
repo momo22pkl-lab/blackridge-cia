@@ -66,7 +66,7 @@ const { injectVoiceRadioMarkup, registerVoiceRadioSocket } = require('./voice-ra
 const { VoiceRadioStore } = require('./voice-radio-store');
 const { injectCoverIdentityMarkup, registerCoverIdentitySocket } = require('./cover-identity');
 const siteName = require('./site-name');
-const { createPermissionCenter, elevated, elevation } = require('./permission-center');
+const { createPermissionCenter } = require('./permission-center');
 const { canDeleteReport } = require('./report-permissions');
 const { createRadioIceConfig } = require('./radio-ice-config');
 const { installSocketModerationBoundary } = require('./moderation-boundaries');
@@ -816,13 +816,13 @@ function canSetRankSalary(actor, rank) {
   return false;
 }
 
-const isChief = (user) => elevated(user) ||
+const isChief = (user) => 
   !!user && normalizeRank(user.rank) === 'CIA CHIEF';
 
-const isSenior = (user) => elevated(user) ||
+const isSenior = (user) => 
   !!user && normalizeRank(user.rank) === 'SUPREME COMMANDER';
 
-const isHighCommander = (user) => elevated(user) ||
+const isHighCommander = (user) => 
   !!user && normalizeRank(user.rank) === 'HIGH COMMANDER';
 
 const isMorseSupervisor = (user) =>
@@ -2042,11 +2042,7 @@ function emitIBPBattalionState() {
 }
 
 function snapshot(viewer = null) {
-  return elevation.exit(() => buildSnapshot(viewer));
-}
-
-function buildSnapshot(viewer) {
-  return {
+    return {
     cia_users:
       state.cia_users.map(
         (u) => publicUser(u, viewer)
@@ -2422,6 +2418,12 @@ function socketRequirementMessage(socket) {
   if (!user) return 'سجّل الدخول إلى حسابك أولاً.';
   if (user.serviceApproved === false) return 'هويتك بانتظار اعتماد القيادة؛ أكمل اعتمادها قبل استخدام النظام.';
   return 'تعذر ربط الجلسة بالخادم؛ أعد الاتصال ثم حاول مجددًا.';
+}
+
+// A delegate acts only on others, never on the CIA CHIEF or a higher rank.
+function delegatedOn(actor, target, key) {
+  return !!actor && !!target && target.id !== actor.id && !isChief(target)
+    && rankLevel(target.rank) <= rankLevel(actor.rank) && permissionCenter.hasPermission(actor, key);
 }
 
 function canManageMember(
@@ -3641,7 +3643,7 @@ io.on(
 
     registerMobilePushSocket(socket, {
       requireSocketUser,
-      isLeadership,
+      isLeadership: (user) => isLeadership(user) || permissionCenter.granted(user, 'notifications.send'),
       getUsers: () => state.cia_users,
       getUnits: () => state.cia_battalions,
       store: mobilePushStore,
@@ -9542,6 +9544,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
         if (
           !(
             isLeadership(actor) ||
+            permissionCenter.granted(actor, 'reports.update') ||
             report.fromCode ===
               actor.publicCode
           )
@@ -10918,7 +10921,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
         if (!actor) return no(cb, 'يجب تسجيل الدخول.');
         const target = getUserById(clean(payload?.memberId || payload?.userId, 120));
         if (!target) return no(cb, 'الشخصية غير موجودة.');
-        if (!canManageMember(actor, target)) return no(cb, 'لا تملك صلاحية تعديل هذه الشخصية.');
+        if (!canManageMember(actor, target) && !delegatedOn(actor, target, 'members.edit')) return no(cb, 'لا تملك صلاحية تعديل هذه الشخصية.');
         if (isPrimaryChief(target) && (payload?.rank !== undefined || payload?.secretCode !== undefined || payload?.publicCode !== undefined)) {
           return no(cb, 'لا يمكن تغيير رتبة أو أكواد حساب Primary Chief.');
         }
@@ -10926,7 +10929,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
         let action = 'code';
         if (payload?.rank !== undefined) {
           const rank = normalizeRank(payload.rank);
-          if (!canChangeRank(actor, target, rank)) return no(cb, 'لا تملك صلاحية تغيير رتبة هذه الشخصية.');
+          if (!canChangeRank(actor, target, rank) && !(delegatedOn(actor, target, 'members.rank') && rank !== 'CIA CHIEF' && rankLevel(rank) <= rankLevel(actor.rank))) return no(cb, 'لا تملك صلاحية تغيير رتبة هذه الشخصية.');
           target.rank = rank;
           ensureBank(target).salary = defaultSalaryForRank(rank);
           action = 'rank';
@@ -10944,7 +10947,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
           if (!publicCode || publicCode === 'PENDING' || (duplicate && duplicate.id !== target.id)) {
             return no(cb, 'الكود العسكري غير صالح أو مستخدم.');
           }
-          if (!canManageMember(actor, target)) return no(cb, 'لا تملك صلاحية تغيير الكود العسكري.');
+          if (!canManageMember(actor, target) && !delegatedOn(actor, target, 'members.edit')) return no(cb, 'لا تملك صلاحية تغيير الكود العسكري.');
           if (target.serviceApproved !== true) return no(cb, 'لا يمكن إصدار أو تغيير الكود العسكري قبل موافقة دخول الخدمة.');
           target.publicCode = publicCode;
           action = 'code';
@@ -10963,7 +10966,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
       const actor = requireAuthenticatedUser(socket);
       const target = getUserById(clean(payload?.memberId || payload?.userId, 120));
       if (!actor || !target) return no(cb, 'الشخصية غير موجودة.');
-      if (!canRestoreSecurityMember(actor)) {
+      if (!canRestoreSecurityMember(actor) && !delegatedOn(actor, target, 'members.reactivate')) {
         const incident = recordSecurityEvent({
           actor,
           target: actor,
@@ -11010,7 +11013,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
       if (!actor) return no(cb, 'يجب تسجيل الدخول إلى الحساب أولاً.');
       if (!target) return no(cb, 'الشخصية غير موجودة.');
       if (isPrimaryChief(target)) return no(cb, 'لا يمكن فصل أو حظر حساب Primary Chief.');
-      if (!canManageMember(actor, target)) return no(cb, 'لا تملك صلاحية فصل هذه الشخصية.');
+      if (!canManageMember(actor, target) && !delegatedOn(actor, target, 'members.kick')) return no(cb, 'لا تملك صلاحية فصل هذه الشخصية.');
       if (!reason) return no(cb, 'سبب الفصل إلزامي.');
       target.activeService = false;
       target.suspended = true;
@@ -11049,7 +11052,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
       if (!actor) return no(cb, 'يجب تسجيل الدخول إلى الحساب أولاً.');
       if (!target) return no(cb, 'الشخصية غير موجودة.');
       if (isPrimaryChief(target)) return no(cb, 'لا يمكن فصل أو حظر حساب Primary Chief.');
-      if (!canManageMember(actor, target)) return no(cb, 'لا تملك صلاحية فصل هذه الشخصية.');
+      if (!canManageMember(actor, target) && !delegatedOn(actor, target, 'members.kick')) return no(cb, 'لا تملك صلاحية فصل هذه الشخصية.');
       if (!reason) return no(cb, 'سبب الفصل إلزامي.');
       target.activeService = false;
       target.suspended = true;
@@ -11668,7 +11671,7 @@ io.on('connection', (socket) => {
     const reply = typeof callback === 'function' ? callback : () => {};
     const actor = requireSocketUser(socket);
     if (!actor) return reply({ ok: false, message: 'Authentication is required to view intelligence.' });
-    const rank = (elevated(actor) ? rankLevel('CIA CHIEF') : rankLevel(actor?.rank));
+    const rank = rankLevel(actor.rank);
     const senior = isChief(actor) || isSenior(actor);
     const actorCode = clean(actor.publicCode, 100).toUpperCase();
     const allUnits = Array.isArray(state.cia_battalions) ? state.cia_battalions : [];
