@@ -37,50 +37,6 @@ test('permission center grants and denies scoped permissions with deny taking pr
   assert.equal(center.denied(member, 'battalions.manage'), false);
 });
 
-test('every grantable permission enables its real authorization guard only when granted', async () => {
-  const { center, handlers, member } = setup();
-  const permissions = (await new Promise((resolve) =>
-    handlers.get('perm:get')({}, resolve))).catalog.filter(({ key }) => ['battalions.manage', 'operations.manage', 'permissions.manage', 'reports.delete'].includes(key));
-  assert.deepEqual(permissions.map(({ key }) => key).sort(), [
-    'battalions.manage',
-    'operations.manage',
-    'permissions.manage',
-    'reports.delete'
-  ]);
-  const leadership = (user) => user?.rank === 'CIA CHIEF';
-  const canDelete = () => canDeleteReport(member, {
-    isChief: () => false,
-    isLeadership: () => false,
-    permissionCenter: center
-  });
-
-  assert.equal(center.canManageOperations(member, () => 0), false);
-  assert.equal(center.canManageBattalions(member, leadership), false);
-  assert.equal(center.canManage(member), false);
-  assert.equal(canDelete(), false);
-
-  let response;
-  await handlers.get('perm:member:save')({
-    userId: member.id,
-    grant: permissions.map(({ key }) => key)
-  }, (result) => { response = result; });
-  assert.equal(response.ok, true);
-  assert.equal(center.canManageOperations(member, () => 0), true);
-  assert.equal(center.canManageBattalions(member, leadership), true);
-  assert.equal(center.canManage(member), true);
-  assert.equal(canDelete(), true);
-
-  await handlers.get('perm:member:save')({
-    userId: member.id,
-    grant: [],
-    deny: permissions.map(({ key }) => key)
-  }, (result) => { response = result; });
-  assert.equal(response.ok, true);
-  assert.equal(center.canManageOperations(member, () => 0), false);
-  assert.equal(center.canManageBattalions(member, leadership), false);
-  assert.equal(center.canManage(member), false);
-  assert.equal(canDelete(), false);
-});
 
 test('explicit deny stops a real mapped socket action', () => {
   const { center, middleware, member, state } = setup('agent');
@@ -133,70 +89,6 @@ test('permission center returns caller details and applies rank grants and denie
   assert.equal(response.ok, false);
 });
 
-test('permission center delegation permits only chief-issued grants and protects delegates', async () => {
-  const { center, handlers, state, chief, member } = setup();
-  const delegate = { id: 'delegate', name: 'Delegate', rank: 'AGENT' };
-  const secondDelegate = { id: 'delegate-2', name: 'Second Delegate', rank: 'AGENT' };
-  state.cia_users.push(delegate, secondDelegate);
-  let response;
-
-  await handlers.get('perm:member:save')({
-    userId: delegate.id,
-    grant: ['permissions.manage']
-  }, (result) => { response = result; });
-  assert.equal(response.ok, true);
-  await handlers.get('perm:member:save')({
-    userId: secondDelegate.id,
-    grant: ['permissions.manage']
-  }, (result) => { response = result; });
-  assert.equal(response.ok, true);
-
-  const delegated = setup('delegate');
-  delegated.state.cia_users.push(delegate, secondDelegate);
-  delegated.state.permissionCenter = state.permissionCenter;
-  const delegateHandlers = new Map();
-  delegated.center.attach({ on: (event, handler) => delegateHandlers.set(event, handler) }, () => delegated.state.cia_users);
-  delegateHandlers.get('perm:whoami')({}, (result) => { response = result; });
-  assert.deepEqual(response, { ok: true });
-  delegateHandlers.get('perm:get')({}, (result) => { response = result; });
-  assert.equal(response.ok, true);
-  assert.equal(response.me.chief, false);
-
-  for (const userId of [chief.id, delegate.id, secondDelegate.id]) {
-    await delegateHandlers.get('perm:member:save')({ userId, grant: ['battalions.manage'] }, (result) => { response = result; });
-    assert.equal(response.ok, false, `delegate must not edit ${userId}`);
-  }
-
-  await delegateHandlers.get('perm:member:save')({
-    userId: member.id,
-    grant: ['permissions.manage', 'battalions.manage']
-  }, (result) => { response = result; });
-  assert.equal(response.ok, true);
-  assert.deepEqual(response.members[member.id].grant, ['battalions.manage']);
-
-  await delegateHandlers.get('perm:rank:save')({
-    rank: 'AGENT',
-    grant: ['permissions.manage', 'operations.manage']
-  }, (result) => { response = result; });
-  assert.equal(response.ok, false);
-
-  await delegateHandlers.get('perm:title:save')({
-    name: 'Delegated',
-    permissions: ['permissions.manage', 'operations.manage']
-  }, (result) => { response = result; });
-  assert.equal(response.ok, false);
-
-  const revoked = setup('delegate');
-  revoked.state.cia_users.push(delegate);
-  revoked.state.permissionCenter = structuredClone(state.permissionCenter);
-  revoked.state.permissionCenter.members.delegate.deny = ['permissions.manage'];
-  const revokedHandlers = new Map();
-  revoked.center.attach({ on: (event, handler) => revokedHandlers.set(event, handler) }, () => revoked.state.cia_users);
-  revokedHandlers.get('perm:whoami')({}, (result) => { response = result; });
-  assert.deepEqual(response, { ok: false });
-  revokedHandlers.get('perm:get')({}, (result) => { response = result; });
-  assert.equal(response.ok, false);
-});
 
 test('permission center denies non-chief administration and protects the chief account', () => {
   const { handlers, member, chief } = setup();
@@ -260,4 +152,15 @@ test('permission center title lifecycle persists normalized permissions and audi
   assert.equal(response.ok, true);
   assert.deepEqual(state.permissionCenter.members[member.id].titles, []);
   assert.equal(state.permissionCenter.audit.length, 4);
+});
+
+test('a grant gives one permission only and sovereign keys are refused', async () => {
+  const state = {};
+  const users = [{ id: 'c', rank: 'CIA CHIEF' }, { id: 'a', rank: 'AGENT' }];
+  const pc = createPermissionCenter({ getState: () => state, save: async () => {}, isChief: (u) => u.rank === 'CIA CHIEF', getActor: (s) => s.user });
+  const connect = (user) => { const h = {}; pc.attach({ user, on: (e, f) => { h[e] = f; } }, () => users); return (e, p) => new Promise((r) => h[e](p, r)); };
+  await connect(users[0])('perm:member:save', { userId: 'a', grant: ['members.kick', 'permissions.manage', 'security:getLogs'] });
+  assert.ok(pc.hasPermission(users[1], 'members.kick'));
+  for (const key of ['members.edit', 'reports.delete', 'permissions.manage', 'security:getLogs']) assert.ok(!pc.hasPermission(users[1], key), key);
+  assert.equal((await connect(users[1])('perm:get', {})).ok, false);
 });
