@@ -6,27 +6,27 @@ const CATALOG = Object.freeze([
   Object.freeze({ key: 'operations.manage', system: 'العمليات', label: 'إدارة العمليات', grantable: true }),
   Object.freeze({ key: 'battalions.manage', system: 'الكتائب', label: 'إدارة الكتائب', grantable: true }),
   Object.freeze({ key: 'permissions.manage', system: 'إدارة الصلاحيات', label: 'تفويض إدارة الصلاحيات', grantable: true }),
-  Object.freeze({ key: 'operations.note', system: 'العمليات', label: 'إضافة ملاحظة', events: 'operation:addNote', grantable: false }),
-  Object.freeze({ key: 'operations.delete', system: 'العمليات', label: 'حذف عملية', events: 'operation:delete', grantable: false }),
-  Object.freeze({ key: 'reports.create', system: 'التقارير', label: 'إنشاء تقرير', events: 'report:create', grantable: false }),
-  Object.freeze({ key: 'reports.update', system: 'التقارير', label: 'تعديل تقرير', events: 'report:update', grantable: false }),
+  Object.freeze({ key: 'operations.note', system: 'العمليات', label: 'إضافة ملاحظة', events: 'operation:addNote', grantable: true }),
+  Object.freeze({ key: 'operations.delete', system: 'العمليات', label: 'حذف عملية', events: 'operation:delete', grantable: true }),
+  Object.freeze({ key: 'reports.create', system: 'التقارير', label: 'إنشاء تقرير', events: 'report:create', grantable: true }),
+  Object.freeze({ key: 'reports.update', system: 'التقارير', label: 'تعديل تقرير', events: 'report:update', grantable: true }),
   Object.freeze({ key: 'reports.delete', system: 'التقارير', label: 'حذف تقرير', events: 'report:delete', grantable: true }),
-  Object.freeze({ key: 'cases.create', system: 'القضايا', label: 'إنشاء قضية', events: 'case:create', grantable: false }),
-  Object.freeze({ key: 'cases.update', system: 'القضايا', label: 'تعديل قضية', events: 'case:update', grantable: false }),
-  Object.freeze({ key: 'radio.join', system: 'الراديو', label: 'دخول الموجات', events: 'radio:join radio:setChannel', grantable: false }),
-  Object.freeze({ key: 'radio.send', system: 'الراديو', label: 'الإرسال', events: 'radio:message radio:text radio:code radio:ptt:start', grantable: false }),
-  Object.freeze({ key: 'radio.admin', system: 'الراديو', label: 'إدارة الموجات', events: 'radio:admin:set-access-mode radio:admin:update-allowlist', grantable: false }),
-  Object.freeze({ key: 'bank.view', system: 'البنك', label: 'عرض البنك', events: 'bank:get', grantable: false }),
-  Object.freeze({ key: 'bank.transact', system: 'البنك', label: 'إيداع وسحب واستلام راتب', events: 'bank:deposit bank:withdraw bank:claimSalary', grantable: false }),
-  Object.freeze({ key: 'bank.manage', system: 'البنك', label: 'إدارة الأرصدة والرواتب', events: 'bank:manage bank:setBalance bank:paySalary bank:freeze bank:toggleSalary bank:setSalary bank:setRankSalary', grantable: false }),
-  Object.freeze({ key: 'chat.send', system: 'المراسلات', label: 'إرسال الرسائل', events: 'chat:send chat:global chat:private', grantable: false }),
-  Object.freeze({ key: 'chat.delete', system: 'المراسلات', label: 'حذف الرسائل', events: 'chat:delete', grantable: false }),
-  Object.freeze({ key: 'sos.send', system: 'الطوارئ', label: 'إرسال SOS', events: 'sos:broadcast', grantable: false }),
-  Object.freeze({ key: 'sos.update', system: 'الطوارئ', label: 'تحديث حالة SOS', events: 'sos:updateStatus', grantable: false }),
-  Object.freeze({ key: 'sos.delete', system: 'الطوارئ', label: 'حذف SOS', events: 'sos:delete', grantable: false }),
-  Object.freeze({ key: 'cipher.use', system: 'التشفير', label: 'استخدام التشفير', events: 'cipher:inbox:send cipher:decoded morse:translate', grantable: false }),
-  Object.freeze({ key: 'map.view', system: 'الخريطة', label: 'عرض المواقع', events: 'map:listLocations', grantable: false }),
-  Object.freeze({ key: 'map.edit', system: 'الخريطة', label: 'تعديل المواقع', events: 'map:setLocation map:removeLocation', grantable: false }),
+  Object.freeze({ key: 'cases.create', system: 'القضايا', label: 'إنشاء قضية', events: 'case:create', grantable: true }),
+  Object.freeze({ key: 'cases.update', system: 'القضايا', label: 'تعديل قضية', events: 'case:update', grantable: true }),
+  Object.freeze({ key: 'radio.join', system: 'الراديو', label: 'دخول الموجات', events: 'radio:join radio:setChannel', grantable: true }),
+  Object.freeze({ key: 'radio.send', system: 'الراديو', label: 'الإرسال', events: 'radio:message radio:text radio:code radio:ptt:start', grantable: true }),
+  Object.freeze({ key: 'radio.admin', system: 'الراديو', label: 'إدارة الموجات', events: 'radio:admin:set-access-mode radio:admin:update-allowlist', grantable: true }),
+  Object.freeze({ key: 'bank.view', system: 'البنك', label: 'عرض البنك', events: 'bank:get', grantable: true }),
+  Object.freeze({ key: 'bank.transact', system: 'البنك', label: 'إيداع وسحب واستلام راتب', events: 'bank:deposit bank:withdraw bank:claimSalary', grantable: true }),
+  Object.freeze({ key: 'bank.manage', system: 'البنك', label: 'إدارة الأرصدة والرواتب', events: 'bank:manage bank:setBalance bank:paySalary bank:freeze bank:toggleSalary bank:setSalary bank:setRankSalary', grantable: true }),
+  Object.freeze({ key: 'chat.send', system: 'المراسلات', label: 'إرسال الرسائل', events: 'chat:send chat:global chat:private', grantable: true }),
+  Object.freeze({ key: 'chat.delete', system: 'المراسلات', label: 'حذف الرسائل', events: 'chat:delete', grantable: true }),
+  Object.freeze({ key: 'sos.send', system: 'الطوارئ', label: 'إرسال SOS', events: 'sos:broadcast', grantable: true }),
+  Object.freeze({ key: 'sos.update', system: 'الطوارئ', label: 'تحديث حالة SOS', events: 'sos:updateStatus', grantable: true }),
+  Object.freeze({ key: 'sos.delete', system: 'الطوارئ', label: 'حذف SOS', events: 'sos:delete', grantable: true }),
+  Object.freeze({ key: 'cipher.use', system: 'التشفير', label: 'استخدام التشفير', events: 'cipher:inbox:send cipher:decoded morse:translate', grantable: true }),
+  Object.freeze({ key: 'map.view', system: 'الخريطة', label: 'عرض المواقع', events: 'map:listLocations', grantable: true }),
+  Object.freeze({ key: 'map.edit', system: 'الخريطة', label: 'تعديل المواقع', events: 'map:setLocation map:removeLocation', grantable: true }),
   // events of the two grantable permissions, so that deny blocks them too
 ].concat([]));
 const GRANTABLE = new Set(CATALOG.filter((p) => p.grantable).map((p) => p.key));
@@ -37,6 +37,21 @@ for (const e of 'ibp:battalions:list ibp:battalion:save ibp:directory:list'.spli
 const PERMISSION_KEYS = new Set(CATALOG.map(({ key }) => key));
 const MAX_AUDIT_ENTRIES = 200;
 const MAX_TITLES = 100;
+
+const { AsyncLocalStorage } = require('node:async_hooks');
+const elevation = new AsyncLocalStorage();
+const elevated = (user) => !!user && elevation.getStore() === user.id;
+const PROTECTED = /^perm:|^disconnect|chief|auth|login|logout|register|password|bootstrap|reset|wipe|backup|restore|purge/i;
+const EXTRA = [];
+function register(events) {
+  for (const event of events) {
+    if (typeof event !== 'string' || EVENTS.has(event) || PROTECTED.test(event)) continue;
+    const key = 'ev:' + event;
+    EXTRA.push({ key, system: 'باقي النظام: ' + event.split(':')[0], label: event, grantable: true });
+    EVENTS.set(event, key);
+    [PERMISSION_KEYS, GRANTABLE, NON_DELEGATE_GRANTABLE].forEach((set) => set.add(key));
+  }
+}
 
 function uniqueKnownKeys(values, allowed = PERMISSION_KEYS) {
   if (!Array.isArray(values)) return [];
@@ -156,7 +171,7 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
         name: String(actor?.identity?.fullName || actor?.name || '').slice(0, 120),
         chief: !!actor && isChief(actor)
       },
-      catalog: CATALOG,
+      catalog: [...CATALOG, ...EXTRA],
       audit: store.audit.slice(0, MAX_AUDIT_ENTRIES)
     };
   }
@@ -191,12 +206,26 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
   }
 
   function attach(socket, getUsers) {
+    const sync = () => register(typeof socket.eventNames === 'function' ? socket.eventNames() : []);
+    // A grant never applies to requests aimed at yourself, at the CIA CHIEF, or that assign that rank.
+    const safe = (actor, event, args) => {
+      if (PROTECTED.test(event)) return false;
+      const text = JSON.stringify(args.filter((a) => typeof a !== 'function'));
+      const blocked = getUsers().filter((u) => u.id === actor.id || u.rank === 'CIA CHIEF')
+        .flatMap((u) => [u.id, u.publicCode]).filter(Boolean).map(String);
+      return !text.includes('CIA CHIEF') && !blocked.some((v) => text.includes(JSON.stringify(v)));
+    };
     if (!socket || typeof socket.on !== 'function' || typeof getUsers !== 'function') {
       throw new TypeError('A Socket.IO socket and user provider are required.');
     }
     if (typeof socket.use === 'function') {
       socket.use(([event, ...args], next) => {
-        if (!denied(getActor(socket), EVENTS.get(event))) return next();
+        sync();
+        const actor = getActor(socket);
+        const key = EVENTS.get(event);
+        if (!denied(actor, key)) {
+          return granted(actor, key) && safe(actor, event, args) ? elevation.run(actor.id, next) : next();
+        }
         respond(args[args.length - 1], { ok: false, message: 'تم سحب هذه الصلاحية من حسابك.' });
       });
     }
@@ -205,6 +234,7 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
       return respond(cb, canManage(actor) ? { ok: true } : { ok: false });
     });
     const onRequest = (handler) => (payload, cb) => {
+      sync();
       const actor = getActor(socket);
       if (!canManage(actor)) return respond(cb, { ok: false, message: 'إدارة الصلاحيات متاحة للقائد أو المفوضين منه فقط.' });
       return handler(actor, payload || {}, cb);
@@ -314,4 +344,4 @@ function createPermissionCenter({ getState, save, isChief, getActor, notify = ()
   return { attach, canManage, canManageBattalions, canManageOperations, denied, granted, route };
 }
 
-module.exports = { createPermissionCenter };
+module.exports = { createPermissionCenter, elevated, elevation };
