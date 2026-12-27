@@ -194,12 +194,18 @@
     const blob = new root.Blob([result.audio], { type: result.mimeType || 'audio/mpeg' });
     playerUrl = root.URL.createObjectURL(blob);
     const player = el('vr-player');
-    if (player) player.src = playerUrl;
+    if (player) {
+      player.src = playerUrl;
+      player.onplay = () => setAir('rx');
+      player.onpause = player.onended = () => setAir('incoming');
+    }
     return true;
   }
 
   async function applyWaveInfo(info) {
     waveInfo = info;
+    refreshRecorderButtons();
+    setAir(info.state === 'OCCUPIED' ? 'incoming' : 'idle');
     const badge = el('vr-wave-badge');
     const recording = info.recording;
     show('vr-wave-card', true);
@@ -255,6 +261,7 @@
     leaveWaveLocally();
     const result = await emit('vradio:enter', { wave, code: input.code });
     busy = false;
+    refreshRecorderButtons();
     if (!result.ok) {
       setLed('vr-led-link', 'bad');
       setStatus(result.message || 'تعذّر دخول الموجة.', 'error');
@@ -324,6 +331,13 @@
     show('vr-preview', false);
   }
 
+  function setAir(state) {
+    const node = el('vr-air');
+    if (!node) return;
+    node.dataset.air = state;
+    node.textContent = { incoming: 'AIR INCOMING', tx: 'TRANSMITTING', rx: 'RECEIVING', rec: 'RECORDING' }[state] || 'STANDBY';
+  }
+
   function refreshRecorderButtons() {
     const rec = el('vr-rec');
     const stop = el('vr-stop');
@@ -333,6 +347,7 @@
     if (stop) stop.disabled = !recorder;
     if (send) send.disabled = busy || !recordedBlob || !reservation;
     if (discard) discard.disabled = busy || (!recorder && !recordedBlob && !reservation);
+    setAir(recorder ? 'rec' : (waveInfo && waveInfo.state === 'OCCUPIED' ? 'incoming' : 'idle'));
     setLed('vr-led-rec', recorder ? 'rec' : (recordedBlob ? 'warn' : 'off'));
   }
 
@@ -380,11 +395,16 @@
 
     try {
       mediaStream = await root.navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (_error) {
+    } catch (error) {
       busy = false;
       await cancelReservation();
       refreshRecorderButtons();
-      setStatus('لم يُسمح باستخدام الميكروفون.', 'error');
+      const reasons = {
+        NotAllowedError: 'إذن الميكروفون مرفوض. فعّله من إعدادات الموقع في المتصفح.',
+        NotFoundError: 'لا يوجد ميكروفون في هذا الجهاز.',
+        NotReadableError: 'الميكروفون مشغول بتطبيق آخر.'
+      };
+      setStatus(reasons[error && error.name] || 'تعذّر تشغيل الميكروفون.', 'error');
       return;
     }
 
@@ -429,6 +449,7 @@
     busy = true;
     refreshRecorderButtons();
     setStatus('جارٍ المعالجة والحفظ…', 'idle');
+    setAir('tx');
     const audio = await recordedBlob.arrayBuffer();
     const result = await emit('vradio:publish', { recordingId: reservation.recordingId, audio }, 90000);
     busy = false;

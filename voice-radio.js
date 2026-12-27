@@ -481,6 +481,8 @@ function buildPane() {
     '        <div class="vr-device">',
     '          <div class="vr-antenna" aria-hidden="true"></div>',
     '          <div class="vr-plate" aria-hidden="true"><span>BLACKRIDGE · SIGNAL CORPS</span><span>MODEL VR-1</span></div>',
+    '          <div class="vr-knobs" aria-hidden="true"><i></i><i></i></div>',
+    '          <div class="vr-air" id="vr-air" data-air="idle" dir="ltr">STANDBY</div>',
     '          <div class="vr-top">',
     '            <div class="vr-speaker" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>',
     '            <div class="vr-leds"><span class="vr-led" id="vr-led-link" title="حالة الدخول"></span><span class="vr-led" id="vr-led-wave" title="حالة الموجة"></span><span class="vr-led" id="vr-led-rec" title="التسجيل"></span></div>',
