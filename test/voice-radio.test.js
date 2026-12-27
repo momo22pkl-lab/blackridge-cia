@@ -25,6 +25,7 @@ function createMemoryStore(clock) {
   const waves = new Map();
   const rows = [];
   let counter = 0;
+  const senders = new Set();
   const hash = (code, salt) => crypto.scryptSync(code, salt, 32).toString('hex');
   const isLive = (row) => row.status === 'ACTIVE' || (row.status === 'RESERVED' && row.reservedUntil > clock.now);
   const meta = (row) => (row ? { ...row, audio: undefined } : null);
@@ -49,6 +50,16 @@ function createMemoryStore(clock) {
       const salt = existing ? existing.salt : crypto.randomBytes(8).toString('hex');
       waves.set(number, { salt, hash: clean ? hash(clean, salt) : existing.hash, enabled: enabled !== false });
       return { ok: true, wave: number, created: !existing };
+    },
+    async isWaveOwner(wave, userId) {
+      return waves.get(wave)?.ownerUserId === userId;
+    },
+    async canSend(wave, userId) {
+      return waves.get(wave)?.ownerUserId === userId || senders.has(`${wave}:${userId}`);
+    },
+    async setSender(wave, userId, allowed) {
+      if (allowed) senders.add(`${wave}:${userId}`);
+      else senders.delete(`${wave}:${userId}`);
     },
     async getWave(wave) {
       const found = waves.get(normalizeWaveNumber(wave));
@@ -150,6 +161,10 @@ async function createWorld(options = {}) {
   });
   await store.upsertWave({ wave: 11, code: '111111' });
   await store.upsertWave({ wave: 12, code: '222222' });
+  for (const user of [USERS.ahmed, USERS.sara, USERS.khaled]) {
+    await store.setSender(11, user.id, true);
+    await store.setSender(12, user.id, true);
+  }
   const sessions = {};
   const session = (name) => (sessions[name] ||= { waves: new Set() });
   return { clock, store, service, audits, events, session };
@@ -256,6 +271,24 @@ test('9. wave access needs the right code, wrong codes are throttled, and unknow
   world.clock.now += 0; // clock for the store only; the throttle uses its own Date.now window
 });
 
+test('only the chief, the owner or an authorised member can send on a wave', async () => {
+  const world = await createWorld();
+  await world.store.setSender(11, USERS.sara.id, false);
+  await enter(world, 'sara', 11, '111111');
+  const refused = await world.service.reserve(USERS.sara, world.session('sara'), { wave: 11 });
+  assert.equal(refused.code, 'FORBIDDEN');
+  assert.equal((await recordOn(world, 'chief', 11)).ok, true);
+});
+
+test('a permission withdrawn after reserving blocks publishing', async () => {
+  const world = await createWorld();
+  await enter(world, 'sara', 11, '111111');
+  const reserved = await world.service.reserve(USERS.sara, world.session('sara'), { wave: 11 });
+  await world.store.setSender(11, USERS.sara.id, false);
+  const late = await world.service.publish(USERS.sara, world.session('sara'), { recordingId: reserved.recordingId, audio: FAKE_AUDIO });
+  assert.equal(late.code, 'FORBIDDEN');
+});
+
 test('simultaneous reservations on one wave produce exactly one winner', async () => {
   const world = await createWorld();
   const names = ['ahmed', 'sara', 'khaled'];
@@ -352,6 +385,7 @@ test('wave events reach only sockets that entered that wave, plus the chief', as
   const clock = { now: 1_000_000 };
   const store = createMemoryStore(clock);
   await store.upsertWave({ wave: 11, code: '111111' });
+  await store.setSender(11, USERS.ahmed.id, true);
   const sockets = {};
   for (const name of ['ahmed', 'sara', 'chief']) {
     sockets[name] = makeSocket(name);
