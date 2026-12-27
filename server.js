@@ -143,6 +143,8 @@ const mobilePushTransport = createWebPushTransport();
 
 const app = express();
 const httpServer = http.createServer(app);
+const commandAccess = require('./command-access').createCommandAccess();
+app.use(commandAccess.http);
 registerShareRoute(app, () => voiceRadioStore);
 const io = new Server(httpServer, {
   maxHttpBufferSize: 6 * 1024 * 1024,
@@ -156,6 +158,8 @@ io.use((socket, next) => {
     getActor: requireSocketUser,
     moderateOutgoingText
   });
+  commandAccess.guard(socket, requireSocketUser, isPrimaryChief);
+  commandAccess.register(socket, { getUser: requireSocketUser, isChief: isPrimaryChief, io });
   next();
 });
 
@@ -249,6 +253,7 @@ const publicAssets = Object.freeze({
   '/ibp/ibp.js': path.join('ibp', 'ibp.js'),
   '/ibp/los-santos-map-reference.jpg': path.join('ibp', 'los-santos-map-reference.jpg'),
   '/brand-seal.jpg': path.join('blackridge-personnel-module', 'public', 'blackridge-official-seal.jpg'),
+  '/command-access-client.js': 'command-access-client.js',
   '/warning-alert.mp3': 'warning-alert.mp3'
 });
 
@@ -275,7 +280,7 @@ app.get(['/', '/index.html'], (req, res) => {
   try {
     if (appEntryHtml === null) appEntryHtml = fs.readFileSync(entryPoint, 'utf8');
     return res.status(200).type('html').send(
-      injectVoiceRadioMarkup(injectCiaVoiceStudioMarkup(injectCiaCipherHubMarkup(injectPuzzleMarkup(injectOsdSsoMarkup(injectMilitaryPersonnelDossierMarkup(injectWantedPersonsMarkup(injectCoverIdentityMarkup(injectWeaponArmoryMarkup(injectMobilePushMarkup(appEntryHtml))))))))))
+      commandAccess.inject(injectVoiceRadioMarkup(injectCiaVoiceStudioMarkup(injectCiaCipherHubMarkup(injectPuzzleMarkup(injectOsdSsoMarkup(injectMilitaryPersonnelDossierMarkup(injectWantedPersonsMarkup(injectCoverIdentityMarkup(injectWeaponArmoryMarkup(injectMobilePushMarkup(appEntryHtml)))))))))))
     );
   } catch (_error) {
     return res.status(500).send('BLACK RIDGE CIA: index.html could not be loaded.');
@@ -11903,6 +11908,7 @@ async function initializePersistence() {
     await militaryPersonnelDossierStore.initialize();
     voiceRadioStore = new VoiceRadioStore(postgresPool, { makeId });
     await voiceRadioStore.initialize();
+    await commandAccess.initialize(postgresPool);
     installPersistenceEmitBarriers();
     console.log('[BLACK RIDGE] PostgreSQL state store ready.');
     console.log('[BLACK RIDGE] PostgreSQL notification store ready.');
