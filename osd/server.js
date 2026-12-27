@@ -151,6 +151,7 @@ ALTER TABLE osd_documents ADD COLUMN IF NOT EXISTS creator_signature JSONB;
 ALTER TABLE osd_documents ADD COLUMN IF NOT EXISTS approval_assigned_to TEXT REFERENCES osd_users(id) ON DELETE SET NULL;
 ALTER TABLE osd_documents ADD COLUMN IF NOT EXISTS approval_assignment_snapshot JSONB;
 ALTER TABLE osd_documents ADD COLUMN IF NOT EXISTS approval_decided_by TEXT REFERENCES osd_users(id) ON DELETE SET NULL;
+ALTER TABLE osd_documents ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
 ALTER TABLE osd_documents ADD COLUMN IF NOT EXISTS approval_decision_snapshot JSONB;
 ALTER TABLE osd_documents ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
 ALTER TABLE osd_documents DROP CONSTRAINT IF EXISTS osd_documents_status_check;
@@ -1768,7 +1769,7 @@ function createOsdRouter({
   router.get('/documents', currentUser, requirePermission('VIEW_DOCUMENTS'), asyncRoute(async (req, res) => {
     const result = await req.osdPool.query(
       `SELECT * FROM osd_documents
-       WHERE classification = ANY($1::text[])
+       WHERE classification = ANY($1::text[]) AND deleted_at IS NULL
        ORDER BY updated_at DESC LIMIT 200`,
       [CLASSIFICATIONS.slice(0, CLASSIFICATIONS.indexOf(req.osdUser.clearance) + 1)]
     );
@@ -1784,10 +1785,29 @@ function createOsdRouter({
     res.json({ documents });
   }));
 
+  // Soft delete: hidden from the lists, while versions, signatures and audit history are kept.
+  router.delete('/documents/:id', currentUser, asyncRoute(async (req, res) => {
+    if (req.osdUser.role !== 'ADMIN') return res.status(403).json({ error: 'Only the CIA CHIEF can delete documents.' });
+    const client = await req.osdPool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query('UPDATE osd_documents SET deleted_at=NOW() WHERE id=$1 AND deleted_at IS NULL RETURNING id', [cleanText(req.params.id, 100)]);
+      if (result.rows.length) await appendAudit(client, { documentId: result.rows[0].id, actorId: req.osdUser.id, actorLabel: req.osdUser.displayName || req.osdUser.id, action: 'DOCUMENT_DELETED' });
+      await client.query('COMMIT');
+      if (!result.rows.length) return res.status(404).json({ error: 'Document not found.' });
+      return res.json({ ok: true });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }));
+
   router.get('/approval-inbox', currentUser, requirePermission('APPROVE_DOCUMENTS'), asyncRoute(async (req, res) => {
     const result = await req.osdPool.query(
       `SELECT * FROM osd_documents
-       WHERE status='PENDING APPROVAL' AND approval_assigned_to=$1
+       WHERE status='PENDING APPROVAL' AND approval_assigned_to=$1 AND deleted_at IS NULL
          AND classification = ANY($2::text[])
        ORDER BY updated_at DESC LIMIT 200`,
       [
