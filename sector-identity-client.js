@@ -4,7 +4,7 @@
   let map = new Map(), re = null, last = '', sock = null;
   const seen = new WeakMap();
   const swap = (s) => (re ? s.replace(re, (m) => map.get(m)) : s);
-  const skip = 'script,style,textarea,[contenteditable],[data-no-rename]';
+  const skip = 'script,style,textarea,[contenteditable],[data-no-rename],#support-thread-history,#br-cipher-audit-list,#morse-audit-list,#radio-live-log-list,#chat-messages-box,#daily-audit-list,#ibp-messages-list';
   function text(node) {
     const p = node.parentElement;
     if (!p || p.closest(skip)) return;
@@ -71,14 +71,15 @@
         el('h3', { textContent: 'سجل التغييرات' }), ...data.history.map((h) => el('p', { textContent: h.from + ' ← ' + h.to + ' | ' + h.byName + ' | ' + new Date(h.at).toLocaleString('ar') })));
     } catch (e) { msg.textContent = e.message; }
   }
-  const button = el('button', { textContent: 'اسم القطاع ومسميات الرتب', onclick: open, hidden: true });
-  button.style.cssText = 'position:fixed;bottom:12px;left:12px;z-index:9000';
-  document.body.append(button);
+  const button = el('li', { id: 'sector-identity-nav', className: 'nav-btn', textContent: 'اسم القطاع والرتب', onclick: open });
+  button.style.display = 'none';
+  const anchor = document.getElementById('chief-nav');
+  if (anchor) anchor.after(button);
   new MutationObserver((list) => list.forEach((m) => (m.type === 'characterData' ? text(m.target) : m.addedNodes.forEach(walk)))).observe(document.body, { childList: true, subtree: true, characterData: true });
   setInterval(() => {
     const current = typeof ciaSocket !== 'undefined' ? ciaSocket : null;
     if (current && current !== sock) { sock = current; sock.on('identity:changed', load); }
-    button.hidden = !(typeof currentUser !== 'undefined' && currentUser && currentUser.rank === 'CIA CHIEF');
+    button.style.display = typeof currentUser !== 'undefined' && currentUser && currentUser.rank === 'CIA CHIEF' ? '' : 'none';
   }, 1500);
   setInterval(load, 30000);
   load();

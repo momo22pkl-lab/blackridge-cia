@@ -9,6 +9,21 @@ function identity(state) {
   const s = (state && state.settings) || {};
   return { sector: s.sectorName || DEFAULT_SECTOR, titles: { ...DEFAULT_TITLES, ...(s.rankTitles || {}) } };
 }
+let reader = () => null;
+const configure = (fn) => { reader = fn; };
+// Display form of server-generated text (push notifications). Stored records are not touched.
+function rename(text) {
+  const { sector, titles } = identity(reader());
+  const map = new Map();
+  for (const [id, title] of Object.entries(titles)) {
+    if (title === DEFAULT_TITLES[id]) continue;
+    for (const form of [DEFAULT_TITLES[id], id]) map.set(form, title);
+  }
+  if (sector !== DEFAULT_SECTOR) map.set(DEFAULT_SECTOR, sector);
+  if (!map.size) return String(text);
+  const keys = [...map.keys()].sort((a, b) => b.length - a.length);
+  return String(text).replace(new RegExp('\\b(?:' + keys.join('|') + ')\\b', 'g'), (m) => map.get(m));
+}
 function suggest(state, sector) {
   const now = identity(state);
   const word = new RegExp('(?<![\\p{L}\\p{N}])' + now.sector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'giu');
@@ -68,4 +83,4 @@ function register(socket, { requireSocketUser, isChief, normalizeRank, getState,
     } catch (e) { no(cb, e.message); }
   });
 }
-module.exports = { DEFAULT_TITLES, identity, suggest, apply, register };
+module.exports = { configure, rename, DEFAULT_TITLES, identity, suggest, apply, register };
