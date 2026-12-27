@@ -21,6 +21,7 @@ const {
   normalizeWaveCode,
   normalizeWaveNumber
 } = require('./voice-radio-store');
+const { createShare, revokeShares } = require('./voice-radio-share');
 
 const NAV_MARKERS = Object.freeze(['id="cia-voice-studio-nav"', 'id="cia-cipher-hub-nav"']);
 const CONTENT_MARKER = '  <div class="content-area">';
@@ -320,6 +321,24 @@ function createVoiceRadioService(deps) {
       });
     },
 
+    share(user, session, payload) {
+      return guarded(async (store) => {
+        const actor = describe(user);
+        if (!rate.take(`share:${actor.id}`, PUBLISH_RATE)) return fail('RATE_LIMITED');
+        const rec = await store.getRecording(String(payload && payload.recordingId || ''));
+        if (!rec || rec.status !== 'ACTIVE') return fail('RESERVATION_LOST', { message: 'التسجيل غير موجود.' });
+        const chief = isChief(user);
+        if (!chief && rec.ownerUserId !== actor.id) return fail('FORBIDDEN');
+        if (payload.revoke === true) {
+          if (!chief) return fail('FORBIDDEN');
+          return { ok: true, revoked: await revokeShares(store.pool, rec.id) };
+        }
+        const asked = Number(payload.days);
+        const days = chief && Number.isInteger(asked) && asked >= 1 && asked <= 365 ? asked : 7;
+        return { ok: true, days, token: await createShare(store.pool, rec.id, actor.id, days) };
+      });
+    },
+
     listen(user, session, payload) {
       return guarded(async (store) => {
         const recording = await store.getRecording(payload && payload.recordingId);
@@ -467,6 +486,7 @@ function registerVoiceRadioSocket(socket, context) {
   handle('vradio:cancel', (user, payload) => service.cancel(user, session, payload));
   handle('vradio:preview', (user, payload) => service.preview(user, session, payload));
   handle('vradio:publish', (user, payload) => service.publish(user, session, payload));
+  handle('vradio:share', (user, payload) => service.share(user, session, payload));
   handle('vradio:listen', (user, payload) => service.listen(user, session, payload));
   handle('vradio:remove', (user, payload) => service.remove(user, session, payload));
   handle('vradio:chief:overview', (user) => service.chiefOverview(user));
@@ -518,6 +538,10 @@ function buildPane() {
     '          </div>',
     '          <div class="vr-player" id="vr-player-block" hidden>',
     '            <audio id="vr-player" controls preload="none"></audio>',
+    '            <button type="button" class="vr-btn" id="vr-share">مشاركة خارجية</button>',
+    '            <label class="vr-owner-row">مدة الرابط بالأيام (للقائد)<input type="number" id="vr-share-days" min="1" max="365" value="7"></label>',
+    '            <input type="text" id="vr-share-link" readonly hidden dir="ltr" aria-label="رابط المشاركة">',
+    '            <button type="button" class="vr-btn vr-btn--ghost" id="vr-unshare">إلغاء كل الروابط (للقائد)</button>',
     '            <button type="button" class="vr-btn vr-btn--danger" id="vr-delete" hidden>حذف التسجيل</button>',
     '          </div>',
     '          <div class="vr-recorder" id="vr-recorder" hidden>',

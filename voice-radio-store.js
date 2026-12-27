@@ -53,7 +53,15 @@ const SCHEMA_SQL = Object.freeze([
   `CREATE UNIQUE INDEX IF NOT EXISTS vradio_one_reservation_per_user
      ON vradio_recordings (owner_user_id) WHERE status = 'RESERVED'`,
   `CREATE INDEX IF NOT EXISTS vradio_recordings_wave_created_idx
-     ON vradio_recordings (wave_number, created_at DESC)`
+     ON vradio_recordings (wave_number, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS vradio_shares (
+     token_hash text PRIMARY KEY,
+     recording_id text NOT NULL,
+     created_by text NOT NULL,
+     created_at timestamptz NOT NULL DEFAULT now(),
+     expires_at timestamptz NOT NULL,
+     revoked_at timestamptz
+   )`
 ]);
 
 // Columns returned to callers. The audio bytes are never part of this list.

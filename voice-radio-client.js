@@ -204,6 +204,8 @@
 
   async function applyWaveInfo(info) {
     waveInfo = info;
+    const link = el('vr-share-link');
+    if (link) { link.hidden = true; link.value = ''; }
     refreshRecorderButtons();
     setAir(info.state === 'OCCUPIED' ? 'incoming' : 'idle');
     const badge = el('vr-wave-badge');
@@ -486,6 +488,26 @@
     setStatus('هذا ما سيسمعه المستمع', 'ok');
   }
 
+  async function shareRecording(revoke) {
+    const recording = waveInfo && waveInfo.recording;
+    if (!recording) return;
+    const result = await emit('vradio:share', {
+      recordingId: recording.id,
+      revoke: revoke === true,
+      days: Number((el('vr-share-days') || {}).value)
+    });
+    const field = el('vr-share-link');
+    if (field) { field.hidden = true; field.value = ''; }
+    if (!result.ok) return setStatus(result.message || 'غير مصرح لك.', 'error');
+    if (revoke === true) return setStatus('أُلغيت الروابط', 'ok');
+    if (field) {
+      field.value = root.location.origin + '/r/' + result.token;
+      field.hidden = false;
+      field.select();
+    }
+    setStatus('انسخ الرابط. صالح ' + result.days + ' يوم', 'ok');
+  }
+
   async function publishRecording() {
     if (busy || !recordedBlob || !reservation) return;
     busy = true;
@@ -682,6 +704,8 @@
     if (el('vr-fx-preview')) el('vr-fx-preview').addEventListener('click', previewEffects);
     if (el('vr-fx')) el('vr-fx').addEventListener('input', clearEffectsPreview);
     bind('vr-send', publishRecording);
+    bind('vr-share', () => shareRecording(false));
+    bind('vr-unshare', () => shareRecording(true));
     bind('vr-discard', discardRecording);
     bind('vr-delete', () => {
       if (waveInfo && waveInfo.recording) deleteRecording(waveInfo.recording.id);

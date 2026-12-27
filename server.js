@@ -64,6 +64,7 @@ const { injectCiaCipherHubMarkup } = require('./cia-cipher-hub');
 const { injectCiaVoiceStudioMarkup, registerCiaVoiceStudioSocket } = require('./cia-voice-studio');
 const { injectVoiceRadioMarkup, registerVoiceRadioSocket } = require('./voice-radio');
 const { VoiceRadioStore } = require('./voice-radio-store');
+const { registerShareRoute } = require('./voice-radio-share');
 const { injectCoverIdentityMarkup, registerCoverIdentitySocket } = require('./cover-identity');
 const siteName = require('./site-name');
 const { createPermissionCenter } = require('./permission-center');
@@ -141,6 +142,7 @@ const mobilePushTransport = createWebPushTransport();
 
 const app = express();
 const httpServer = http.createServer(app);
+registerShareRoute(app, () => voiceRadioStore);
 const io = new Server(httpServer, {
   maxHttpBufferSize: 6 * 1024 * 1024,
   cors: {
