@@ -65,6 +65,7 @@ const { injectCiaVoiceStudioMarkup, registerCiaVoiceStudioSocket } = require('./
 const { injectVoiceRadioMarkup, registerVoiceRadioSocket } = require('./voice-radio');
 const { VoiceRadioStore } = require('./voice-radio-store');
 const { registerShareRoute } = require('./voice-radio-share');
+const radioVoiceStudio = require('./cia-voice-studio').createCiaVoiceStudioService();
 const { injectCoverIdentityMarkup, registerCoverIdentitySocket } = require('./cover-identity');
 const siteName = require('./site-name');
 const { createPermissionCenter } = require('./permission-center');
@@ -11830,6 +11831,7 @@ io.on('connection', (socket) => {
       relatedId: recording.id,
       metadata: { wave: recording.waveNumber }
     }),
+    changeVoice: async (audio, preset) => (await radioVoiceStudio.process({ mode: 'voice', preset, audio, mimeType: 'audio/mpeg' })).audio,
     findMember: (code) => (code ? state.cia_users.find((member) => member.publicCode === code) : null),
     onHeard: async (user, recording) => {
       if (!notificationsStore) return;

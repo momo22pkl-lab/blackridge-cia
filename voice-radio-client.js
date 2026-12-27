@@ -204,6 +204,7 @@
 
   async function applyWaveInfo(info) {
     waveInfo = info;
+    loadVoices();
     const link = el('vr-share-link');
     if (link) { link.hidden = true; link.value = ''; }
     refreshRecorderButtons();
@@ -473,7 +474,7 @@
     refreshRecorderButtons();
     setStatus('جارٍ تطبيق المؤثرات…', 'idle');
     const audio = await recordedBlob.arrayBuffer();
-    const result = await emit('vradio:preview', { recordingId: reservation.recordingId, audio, effects: readEffects() }, 90000);
+    const result = await emit('vradio:preview', { recordingId: reservation.recordingId, audio, effects: readEffects(), voice: selectedVoice() }, 180000);
     busy = false;
     refreshRecorderButtons();
     clearEffectsPreview();
@@ -520,6 +521,23 @@
     setStatus(result.ok ? (allowed ? 'تم التخويل' : 'سُحب التخويل') : (result.message || 'تعذّر التنفيذ.'), result.ok ? 'ok' : 'error');
   }
 
+  async function loadVoices() {
+    const select = el('vr-voice');
+    if (!select || select.options.length > 1) return;
+    const result = await emit('cia-voice:status', {});
+    if (!result.ok || select.options.length > 1) return;
+    (result.presets || []).filter((preset) => preset.available && preset.credentialReady).forEach((preset) => {
+      const option = root.document.createElement('option');
+      option.value = preset.id;
+      option.textContent = preset.label;
+      select.appendChild(option);
+    });
+  }
+
+  function selectedVoice() {
+    return (el('vr-voice') || {}).value || '';
+  }
+
   async function publishRecording() {
     if (busy || !recordedBlob || !reservation) return;
     busy = true;
@@ -527,7 +545,7 @@
     setStatus('جارٍ المعالجة والحفظ…', 'idle');
     setAir('tx');
     const audio = await recordedBlob.arrayBuffer();
-    const result = await emit('vradio:publish', { recordingId: reservation.recordingId, audio, effects: readEffects() }, 90000);
+    const result = await emit('vradio:publish', { recordingId: reservation.recordingId, audio, effects: readEffects(), voice: selectedVoice() }, 180000);
     busy = false;
     if (!result.ok) {
       setStatus(result.message || 'تعذّر حفظ التسجيل.', 'error');

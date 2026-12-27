@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('node:crypto');
+
 /*
  * BLACKRIDGE VOICE RADIO — server module (phase 1)
  *
@@ -134,6 +136,7 @@ function createVoiceRadioService(deps) {
     onPublished = null,
     onHeard = null,
     findMember = null,
+    changeVoice = null,
     normalize = normalizeRecording,
     now = Date.now
   } = deps;
@@ -156,6 +159,36 @@ function createVoiceRadioService(deps) {
 
   function canUseWave(user, session, wave) {
     return isChief(user) || session.waves.has(wave);
+  }
+
+  // The last preview is kept so publishing sends exactly what was heard,
+  // without paying for a second voice conversion.
+  const rendered = new Map();
+
+  async function render(recordingId, raw, payload) {
+    const voice = String(payload && payload.voice || '');
+    const effects = payload && payload.effects;
+    if (!voice) return normalize(raw, { effects });
+    const key = crypto.createHash('sha256').update(JSON.stringify([voice, effects])).update(raw || '').digest('hex');
+    const cached = rendered.get(recordingId);
+    if (cached && cached.key === key) return cached.value;
+    if (typeof changeVoice !== 'function') throw Object.assign(new Error(), { userMessage: 'تغيير الصوت غير متاح.' });
+    const clean = await normalize(raw);
+    let converted;
+    try {
+      converted = await changeVoice(clean.audio, voice);
+    } catch (error) {
+      throw Object.assign(new Error(), { userMessage: error && error.name === 'VoiceStudioError' ? error.message : 'تعذّر تغيير الصوت.' });
+    }
+    const value = await normalize(toAudioBuffer(converted), { effects });
+    rendered.set(recordingId, { key, value });
+    if (rendered.size > 20) rendered.delete(rendered.keys().next().value);
+    return value;
+  }
+
+  function renderFailure(error) {
+    if (error && error.userMessage) return fail('RADIO_AUDIO_INVALID', { message: error.userMessage });
+    return fail(error && MESSAGES[error.code] ? error.code : 'RADIO_AUDIO_INVALID');
   }
 
   async function guarded(fn) {
@@ -268,10 +301,10 @@ function createVoiceRadioService(deps) {
           return fail('RESERVATION_LOST');
         }
         try {
-          const processed = await normalize(toAudioBuffer(payload && payload.audio), { effects: payload && payload.effects });
+          const processed = await render(reservation.id, toAudioBuffer(payload && payload.audio), payload);
           return { ok: true, audio: processed.audio, mimeType: processed.mimeType };
         } catch (error) {
-          return fail(error && MESSAGES[error.code] ? error.code : 'RADIO_AUDIO_INVALID');
+          return renderFailure(error);
         }
       });
     },
@@ -293,9 +326,9 @@ function createVoiceRadioService(deps) {
         const raw = toAudioBuffer(payload && payload.audio);
         let processed;
         try {
-          processed = await normalize(raw, { effects: payload && payload.effects });
+          processed = await render(recordingId, raw, payload);
         } catch (error) {
-          return fail(error && MESSAGES[error.code] ? error.code : 'RADIO_AUDIO_INVALID');
+          return renderFailure(error);
         }
 
         // Phase 3 hook: speech-to-text + the existing profanity/warning system run here,
@@ -510,6 +543,7 @@ function registerVoiceRadioSocket(socket, context) {
     onPublished: context.onPublished,
     onHeard: context.onHeard,
     findMember: context.findMember,
+    changeVoice: context.changeVoice,
     notifyWave: (wave, event, payload) => notifyWaveListeners(wave, event, payload, context.isChief),
     normalize: context.normalize,
     now: context.now
@@ -609,7 +643,7 @@ function buildPane() {
     '              <button type="button" class="vr-btn vr-btn--send" id="vr-send" disabled>حفظ وإرسال</button>',
     '              <button type="button" class="vr-btn vr-btn--ghost" id="vr-discard" disabled>إلغاء</button>',
     '            </div>',
-    '            <fieldset class="vr-fx" id="vr-fx"><legend>المؤثرات</legend><label><input type="checkbox" data-fx="radio"> راديو عسكري قديم</label><label><input type="checkbox" data-fx="chop"> تقطيع الإشارة</label><label><input type="checkbox" data-fx="drop"> انخفاض مفاجئ</label><label><input type="checkbox" data-fx="swell"> ارتفاع وانخفاض</label><label><input type="checkbox" data-fx="weak"> إشارة ضعيفة</label><label><input type="checkbox" data-fx="clarity"> تحسين الوضوح</label><label>تشويش STATIC<input type="range" id="vr-fx-noise" min="0" max="1" step="0.1" value="0"></label><label>مستوى الصوت<input type="range" id="vr-fx-volume" min="0.2" max="2" step="0.1" value="1"></label><button type="button" class="vr-btn" id="vr-fx-preview">سماع النتيجة</button><audio id="vr-fx-player" controls hidden></audio></fieldset>',
+    '            <fieldset class="vr-fx" id="vr-fx"><legend>المؤثرات</legend><label style="grid-column:1/-1">تغيير الصوت (يُرسل التسجيل إلى ElevenLabs)<select id="vr-voice"><option value="">صوتي الأصلي</option></select></label><label><input type="checkbox" data-fx="radio"> راديو عسكري قديم</label><label><input type="checkbox" data-fx="chop"> تقطيع الإشارة</label><label><input type="checkbox" data-fx="drop"> انخفاض مفاجئ</label><label><input type="checkbox" data-fx="swell"> ارتفاع وانخفاض</label><label><input type="checkbox" data-fx="weak"> إشارة ضعيفة</label><label><input type="checkbox" data-fx="clarity"> تحسين الوضوح</label><label>تشويش STATIC<input type="range" id="vr-fx-noise" min="0" max="1" step="0.1" value="0"></label><label>مستوى الصوت<input type="range" id="vr-fx-volume" min="0.2" max="2" step="0.1" value="1"></label><button type="button" class="vr-btn" id="vr-fx-preview">سماع النتيجة</button><audio id="vr-fx-player" controls hidden></audio></fieldset>',
     '            <div class="vr-preview" id="vr-preview" hidden><label for="vr-preview-player">استمع قبل الإرسال</label><audio id="vr-preview-player" controls></audio></div>',
     '          </div>',
     '        </div>',
