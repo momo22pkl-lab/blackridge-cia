@@ -165,6 +165,10 @@ io.use((socket, next) => {
 
 siteName.configureSiteName(() => (state && state.settings ? state.settings.siteName : ''));
 app.use(siteName.createSiteNameRewriter());
+const brandImage = require('./brand-image');
+const brandStore = brandImage.createStore({ databaseUrl: process.env.DATABASE_URL, dir: path.join(__dirname, '.blackridge-data', 'brand') });
+app.use(brandImage.middleware(() => state, brandStore));
+app.get('/brand-image.json', (req, res) => res.set('Cache-Control', 'no-store').json({ id: brandImage.currentId(state) }));
 const sectorIdentity = require('./sector-identity');
 sectorIdentity.configure(() => state);
 app.get('/sector-identity.json', (req, res) => res.set('Cache-Control', 'no-store').json(sectorIdentity.identity(state)));
@@ -241,6 +245,7 @@ const publicAssets = Object.freeze({
   '/permission-center-client.js': 'permission-center-client.js',
   '/site-name-client.js': 'site-name-client.js',
   '/sector-identity-client.js': 'sector-identity-client.js',
+  '/brand-image-client.js': 'brand-image-client.js',
   '/blackridge-cipher.css': 'blackridge-cipher.css',
   '/blackridge-cipher.js': 'blackridge-cipher.js',
   '/cia-cipher-hub.css': 'cia-cipher-hub.css',
@@ -3642,6 +3647,7 @@ io.on(
       no
     });
 
+    brandImage.register(socket, { store: brandStore, requireSocketUser, isChief, getState: () => state, saveState, addAuditLog, ok, no, broadcast: (e, p) => io.emit(e, p) });
     sectorIdentity.register(socket, { requireSocketUser, isChief, normalizeRank, getState: () => state, saveState, ok, no, broadcast: (e, p) => io.emit(e, p) });
     siteName.registerSiteNameSocket(socket, {
       requireSocketUser,
