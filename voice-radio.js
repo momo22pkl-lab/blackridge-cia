@@ -133,6 +133,7 @@ function createVoiceRadioService(deps) {
     beforePublish = null,
     onPublished = null,
     onHeard = null,
+    findMember = null,
     normalize = normalizeRecording,
     now = Date.now
   } = deps;
@@ -229,6 +230,7 @@ function createVoiceRadioService(deps) {
         if (!canUseWave(user, session, wave)) return fail('WAVE_NOT_ENTERED');
         const actor = describe(user);
         if (!rate.take(`reserve:${actor.id}`, RESERVE_RATE)) return fail('RATE_LIMITED');
+        if (!isChief(user) && !(await store.canSend(wave, actor.id))) return fail('FORBIDDEN', { message: 'لست مخوّلاً بالإرسال على هذه الموجة.' });
 
         const result = await store.reserve({ wave, owner: actor });
         if (!result.ok) {
@@ -284,6 +286,9 @@ function createVoiceRadioService(deps) {
         if (!reservation || reservation.ownerUserId !== actor.id || reservation.status !== 'RESERVED') {
           return fail('RESERVATION_LOST');
         }
+
+        // Permission may have been withdrawn since the reservation.
+        if (!isChief(user) && !(await store.canSend(reservation.waveNumber, actor.id))) return fail('FORBIDDEN', { message: 'لست مخوّلاً بالإرسال على هذه الموجة.' });
 
         const raw = toAudioBuffer(payload && payload.audio);
         let processed;
@@ -342,6 +347,34 @@ function createVoiceRadioService(deps) {
         const asked = Number(payload.days);
         const days = chief && Number.isInteger(asked) && asked >= 1 && asked <= 365 ? asked : 7;
         return { ok: true, days, token: await createShare(store.pool, rec.id, actor.id, days) };
+      });
+    },
+
+    create(user, payload) {
+      return guarded(async (store) => {
+        const actor = describe(user);
+        if (!rate.take(`create:${actor.id}`, PUBLISH_RATE)) return fail('RATE_LIMITED');
+        const wave = normalizeWaveNumber(payload && payload.wave);
+        const code = normalizeWaveCode(payload && payload.code);
+        if (!wave || !code) return fail('INVALID_WAVE', { message: 'رقم الموجة أو الرمز غير صالح.' });
+        const result = await store.createOwnedWave({ wave, code, userId: actor.id });
+        if (result.ok) return { ok: true, wave };
+        return fail('FORBIDDEN', { message: result.code === 'LIMIT' ? 'وصلت إلى الحد: 3 موجات.' : 'رقم الموجة مستخدم.' });
+      });
+    },
+
+    grant(user, payload) {
+      return guarded(async (store) => {
+        const actor = describe(user);
+        if (!rate.take(`grant:${actor.id}`, PUBLISH_RATE)) return fail('RATE_LIMITED');
+        const wave = normalizeWaveNumber(payload && payload.wave);
+        if (!wave || !(isChief(user) || await store.isWaveOwner(wave, actor.id))) {
+          return fail('FORBIDDEN', { message: 'هذا لمالك الموجة أو القائد فقط.' });
+        }
+        const member = typeof findMember === 'function' ? findMember(String(payload.memberCode || '').trim()) : null;
+        if (!member) return fail('FORBIDDEN', { message: 'لا يوجد عضو بهذا الكود العسكري.' });
+        await store.setSender(wave, member.id, payload.allowed === true);
+        return { ok: true };
       });
     },
 
@@ -476,6 +509,7 @@ function registerVoiceRadioSocket(socket, context) {
     beforePublish: context.beforePublish,
     onPublished: context.onPublished,
     onHeard: context.onHeard,
+    findMember: context.findMember,
     notifyWave: (wave, event, payload) => notifyWaveListeners(wave, event, payload, context.isChief),
     normalize: context.normalize,
     now: context.now
@@ -504,6 +538,8 @@ function registerVoiceRadioSocket(socket, context) {
   handle('vradio:preview', (user, payload) => service.preview(user, session, payload));
   handle('vradio:publish', (user, payload) => service.publish(user, session, payload));
   handle('vradio:share', (user, payload) => service.share(user, session, payload));
+  handle('vradio:create', (user, payload) => service.create(user, payload));
+  handle('vradio:grant', (user, payload) => service.grant(user, payload));
   handle('vradio:heard', (user, payload) => service.heard(user, session, payload));
   handle('vradio:listen', (user, payload) => service.listen(user, session, payload));
   handle('vradio:remove', (user, payload) => service.remove(user, session, payload));
@@ -550,10 +586,12 @@ function buildPane() {
     '          </div>',
     `          <div class="vr-keypad" id="vr-keypad">${keys}</div>`,
     '          <button type="button" class="vr-enter" id="vr-enter">دخول الموجة</button>',
+    '          <button type="button" class="vr-btn vr-btn--ghost" id="vr-create">إنشاء موجة بهذا الرقم والرمز</button>',
     '          <div class="vr-wave-card" id="vr-wave-card" hidden>',
     '            <div class="vr-wave-badge" id="vr-wave-badge">الموجة فارغة</div>',
     '            <div class="vr-owner" id="vr-owner"></div>',
     '          </div>',
+    '          <details class="vr-fx"><summary>المخوّلون بالإرسال (للمالك والقائد)</summary><input type="text" id="vr-member" placeholder="الكود العسكري" aria-label="الكود العسكري"><button type="button" class="vr-btn" id="vr-grant">تخويل</button><button type="button" class="vr-btn vr-btn--ghost" id="vr-revoke">سحب التخويل</button></details>',
     '          <div class="vr-player" id="vr-player-block" hidden>',
     '            <audio id="vr-player" controls preload="none"></audio>',
     '            <button type="button" class="vr-btn" id="vr-share">مشاركة خارجية</button>',

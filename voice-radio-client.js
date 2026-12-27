@@ -508,6 +508,18 @@
     setStatus('انسخ الرابط. صالح ' + result.days + ' يوم', 'ok');
   }
 
+  async function createWave() {
+    const result = await emit('vradio:create', { wave: input.wave, code: input.code });
+    if (!result.ok) return setStatus(result.message || 'تعذّر إنشاء الموجة.', 'error');
+    await enterWave();
+  }
+
+  async function grantSender(allowed) {
+    if (!enteredWave) return setStatus('ادخل الموجة أولاً.', 'warn');
+    const result = await emit('vradio:grant', { wave: enteredWave, memberCode: (el('vr-member') || {}).value, allowed });
+    setStatus(result.ok ? (allowed ? 'تم التخويل' : 'سُحب التخويل') : (result.message || 'تعذّر التنفيذ.'), result.ok ? 'ok' : 'error');
+  }
+
   async function publishRecording() {
     if (busy || !recordedBlob || !reservation) return;
     busy = true;
@@ -709,6 +721,9 @@
     if (el('vr-fx-preview')) el('vr-fx-preview').addEventListener('click', previewEffects);
     if (el('vr-fx')) el('vr-fx').addEventListener('input', clearEffectsPreview);
     bind('vr-send', publishRecording);
+    bind('vr-create', createWave);
+    bind('vr-grant', () => grantSender(true));
+    bind('vr-revoke', () => grantSender(false));
     bind('vr-share', () => shareRecording(false));
     bind('vr-unshare', () => shareRecording(true));
     bind('vr-discard', discardRecording);

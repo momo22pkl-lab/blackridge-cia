@@ -11830,6 +11830,7 @@ io.on('connection', (socket) => {
       relatedId: recording.id,
       metadata: { wave: recording.waveNumber }
     }),
+    findMember: (code) => (code ? state.cia_users.find((member) => member.publicCode === code) : null),
     onHeard: async (user, recording) => {
       if (!notificationsStore) return;
       await notificationsStore.markListened(user.id, recording.id);
