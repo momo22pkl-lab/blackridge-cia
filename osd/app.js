@@ -687,6 +687,7 @@ function documentPayload() {
 }
 
 function renderPreview(documentData = null) {
+  window.sectorKeepHistory?.($('#livePreview'), documentData?.createdAt || documentData?.issuedAt);
   const data = documentData || {
     type: $('#docType')?.value || TYPES[0][0],
     title: $('#docTitle')?.value.trim() || 'DOCUMENT TITLE',
@@ -814,6 +815,7 @@ function modalActions(document) {
 
 function showDocument(document) {
   state.selectedDocument = document;
+  window.sectorKeepHistory?.($('#documentModal'), document.createdAt || document.issuedAt);
   $('#modalTitle').textContent = document.title;
   $('#modalNumber').textContent = document.documentNumber;
   const body = document.body?.text || '';

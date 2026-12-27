@@ -132,12 +132,15 @@ function urgencyForPriority(priority) {
 }
 
 async function sendBatched(records, sendNotification, payload, priority, removeExpired) {
+  const { rename } = require('./sector-identity');
+  const shown = { ...payload };
+  for (const key of ['title', 'body']) if (typeof shown[key] === 'string') shown[key] = rename(shown[key]);
   let accepted = 0;
   let failed = 0;
   for (let index = 0; index < records.length; index += 20) {
     const batch = records.slice(index, index + 20);
     const results = await Promise.allSettled(batch.map((record) => Promise.resolve().then(() =>
-      sendNotification(record.subscription, JSON.stringify(payload), {
+      sendNotification(record.subscription, JSON.stringify(shown), {
         TTL: 900,
         urgency: urgencyForPriority(priority)
       })

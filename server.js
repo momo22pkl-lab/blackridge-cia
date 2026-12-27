@@ -165,6 +165,9 @@ io.use((socket, next) => {
 
 siteName.configureSiteName(() => (state && state.settings ? state.settings.siteName : ''));
 app.use(siteName.createSiteNameRewriter());
+const sectorIdentity = require('./sector-identity');
+sectorIdentity.configure(() => state);
+app.get('/sector-identity.json', (req, res) => res.set('Cache-Control', 'no-store').json(sectorIdentity.identity(state)));
 app.use(express.json({ limit: '8mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use((req, res, next) => {
@@ -237,6 +240,7 @@ const publicAssets = Object.freeze({
   '/cover-identity-client.js': 'cover-identity-client.js',
   '/permission-center-client.js': 'permission-center-client.js',
   '/site-name-client.js': 'site-name-client.js',
+  '/sector-identity-client.js': 'sector-identity-client.js',
   '/blackridge-cipher.css': 'blackridge-cipher.css',
   '/blackridge-cipher.js': 'blackridge-cipher.js',
   '/cia-cipher-hub.css': 'cia-cipher-hub.css',
@@ -3638,6 +3642,7 @@ io.on(
       no
     });
 
+    sectorIdentity.register(socket, { requireSocketUser, isChief, normalizeRank, getState: () => state, saveState, ok, no, broadcast: (e, p) => io.emit(e, p) });
     siteName.registerSiteNameSocket(socket, {
       requireSocketUser,
       isChief,
