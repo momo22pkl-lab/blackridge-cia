@@ -14,3 +14,7 @@ test('rename keeps ids, members and permissions data; suggests and logs', () => 
   assert.equal(state.settings.identityHistory.length, 4);
   assert.throws(() => s.apply(state, { id: 'a' }, { titles: { AGENT: 'SHL CHIEF' } }));
 });
+test('server text uses the new names', () => {
+  s.configure(() => ({ settings: { sectorName: 'SHL', rankTitles: { 'CIA CHIEF': 'SHL CHIEF' } } }));
+  assert.equal(s.rename('CIA CHIEF of CIA'), 'SHL CHIEF of SHL');
+});
