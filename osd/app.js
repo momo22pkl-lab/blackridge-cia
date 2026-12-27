@@ -779,6 +779,7 @@ function fieldMeta(label, value) {
 
 function modalActions(document) {
   const actions = [`<button class="button button-quiet" data-action="closeModal">${escapeHtml(t('close'))}</button>`];
+  if (state.user?.role === 'ADMIN') actions.push(`<button class="button button-reject" data-action="deleteDocument" data-id="${escapeHtml(document.id)}">${state.language === 'ar' ? 'حذف' : 'Delete'}</button>`);
   const isCreator = String(document.createdBy || '') === String(state.user?.id || '');
   const activeIssued = ['ISSUED', 'ARCHIVED'].includes(document.status) && !document.revokedAt &&
     !(document.expiresAt && new Date(document.expiresAt).getTime() <= Date.now());
@@ -1657,6 +1658,12 @@ document.addEventListener('click', async (event) => {
     else if (action === 'viewDocument') await openDocument(id);
     else if (action === 'editDraft') editDraft(id);
     else if (action === 'amendDocument') await createAmendment(id);
+    else if (action === 'deleteDocument') {
+      if (confirm(state.language === 'ar' ? 'حذف هذه الوثيقة من القوائم؟' : 'Delete this document from the lists?')) {
+        await request('/documents/' + encodeURIComponent(id), { method: 'DELETE' });
+        location.reload();
+      }
+    }
     else if (['prepareSignature', 'signCreator', 'submitForApproval', 'approveDocument', 'rejectDocument', 'issueDocument', 'revokeDocument', 'archiveDocument'].includes(action)) await actOnDocument(action, id);
     else if (action === 'shareDocument') await shareDocument(id);
     else if (action === 'createShareLink') await createShareLink(id);
