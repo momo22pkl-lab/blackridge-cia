@@ -11821,6 +11821,19 @@ io.on('connection', (socket) => {
     audit: async (action, actor, details) => {
       addAuditLog(action, actor, null, details);
       saveState();
+    },
+    onPublished: (user, recording) => publishNotifications(state.cia_users.filter((member) => member.id !== user.id), {
+      type: 'RADIO_MESSAGE',
+      title: 'AIR INCOMING',
+      message: 'رسالة صوتية جديدة على الموجة ' + recording.waveNumber,
+      sourceUserId: user.id,
+      relatedId: recording.id,
+      metadata: { wave: recording.waveNumber }
+    }),
+    onHeard: async (user, recording) => {
+      if (!notificationsStore) return;
+      await notificationsStore.markListened(user.id, recording.id);
+      await sendNotificationCounts(user.id);
     }
   });
 });

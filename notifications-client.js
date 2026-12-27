@@ -460,6 +460,7 @@
       if (row.type === OFFICIAL_SUMMON_TYPE) openOfficialSummons(row);
       else if (row.type === SECURITY_ALERT_TYPE) openSecurityAlert(row);
       else if (row.type === COMMAND_CIRCULAR_TYPE) openCommandCircular(row);
+      else if (row.type === 'RADIO_MESSAGE') markRead(row.id, () => openTarget(row));
       else openCenter(row.priority === 'CRITICAL' ? 'critical' : 'all');
     });
     stack.prepend(toast);
@@ -668,6 +669,7 @@
       if (row.type === OFFICIAL_SUMMON_TYPE) displayOfficialSummonsDetails(row);
       else if (row.type === SECURITY_ALERT_TYPE) displaySecurityAlertDetails(row);
       else if (row.type === COMMAND_CIRCULAR_TYPE) displayCommandCircularDetails(row);
+      else if (row.type === 'RADIO_MESSAGE') openTarget(row);
       else openCenter('all');
     });
   }
@@ -690,6 +692,10 @@
     };
     const pane = panes[row.type];
     closeCenter();
+    if (row.type === 'RADIO_MESSAGE' && typeof window.openVoiceRadio === 'function') {
+      window.openVoiceRadio(row.metadata?.wave);
+      return;
+    }
     if (pane && typeof window.showPane === 'function') window.showPane(pane);
   }
 

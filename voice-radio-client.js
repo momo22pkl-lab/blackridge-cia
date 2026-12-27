@@ -196,7 +196,7 @@
     const player = el('vr-player');
     if (player) {
       player.src = playerUrl;
-      player.onplay = () => setAir('rx');
+      player.onplay = () => { setAir('rx'); emit('vradio:heard', { recordingId }); };
       player.onpause = player.onended = () => setAir('incoming');
     }
     return true;
@@ -675,7 +675,12 @@
     });
   }
 
-  function openVoiceRadio() {
+  function openVoiceRadio(wave) {
+    if (Number.isInteger(Number(wave)) && Number(wave) > 0) {
+      resetEntry('أدخل رمز الموجة للاستماع.', 'warn');
+      input.wave = String(Number(wave));
+      renderFields();
+    }
     if (!root || typeof root.showPane !== 'function') return false;
     attachSocketListeners();
     root.showPane('voice-radio-view', el('voice-radio-nav'));

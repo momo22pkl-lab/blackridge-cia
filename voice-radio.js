@@ -131,6 +131,8 @@ function createVoiceRadioService(deps) {
     audit = async () => {},
     notifyWave = () => {},
     beforePublish = null,
+    onPublished = null,
+    onHeard = null,
     normalize = normalizeRecording,
     now = Date.now
   } = deps;
@@ -317,6 +319,10 @@ function createVoiceRadioService(deps) {
         });
         if (!published) return fail('RESERVATION_LOST');
         notifyWave(published.waveNumber, 'vradio:wave', { wave: published.waveNumber, state: 'OCCUPIED' });
+        // A notification failure must never undo a saved recording.
+        if (typeof onPublished === 'function') {
+          Promise.resolve().then(() => onPublished(user, published)).catch(() => {});
+        }
         return { ok: true, recording: publicRecording(published, actor.id) };
       });
     },
@@ -336,6 +342,15 @@ function createVoiceRadioService(deps) {
         const asked = Number(payload.days);
         const days = chief && Number.isInteger(asked) && asked >= 1 && asked <= 365 ? asked : 7;
         return { ok: true, days, token: await createShare(store.pool, rec.id, actor.id, days) };
+      });
+    },
+
+    heard(user, session, payload) {
+      return guarded(async (store) => {
+        const rec = await store.getRecording(String(payload && payload.recordingId || ''));
+        if (!rec || !(isChief(user) || session.waves.has(rec.waveNumber))) return fail('FORBIDDEN');
+        if (typeof onHeard === 'function') await onHeard(user, rec);
+        return { ok: true };
       });
     },
 
@@ -459,6 +474,8 @@ function registerVoiceRadioSocket(socket, context) {
     describeUser: context.describeUser,
     audit: context.audit,
     beforePublish: context.beforePublish,
+    onPublished: context.onPublished,
+    onHeard: context.onHeard,
     notifyWave: (wave, event, payload) => notifyWaveListeners(wave, event, payload, context.isChief),
     normalize: context.normalize,
     now: context.now
@@ -487,6 +504,7 @@ function registerVoiceRadioSocket(socket, context) {
   handle('vradio:preview', (user, payload) => service.preview(user, session, payload));
   handle('vradio:publish', (user, payload) => service.publish(user, session, payload));
   handle('vradio:share', (user, payload) => service.share(user, session, payload));
+  handle('vradio:heard', (user, payload) => service.heard(user, session, payload));
   handle('vradio:listen', (user, payload) => service.listen(user, session, payload));
   handle('vradio:remove', (user, payload) => service.remove(user, session, payload));
   handle('vradio:chief:overview', (user) => service.chiefOverview(user));
