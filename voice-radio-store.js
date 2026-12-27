@@ -53,7 +53,21 @@ const SCHEMA_SQL = Object.freeze([
   `CREATE UNIQUE INDEX IF NOT EXISTS vradio_one_reservation_per_user
      ON vradio_recordings (owner_user_id) WHERE status = 'RESERVED'`,
   `CREATE INDEX IF NOT EXISTS vradio_recordings_wave_created_idx
-     ON vradio_recordings (wave_number, created_at DESC)`
+     ON vradio_recordings (wave_number, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS vradio_shares (
+     token_hash text PRIMARY KEY,
+     recording_id text NOT NULL,
+     created_by text NOT NULL,
+     created_at timestamptz NOT NULL DEFAULT now(),
+     expires_at timestamptz NOT NULL,
+     revoked_at timestamptz
+   )`,
+  `ALTER TABLE vradio_waves ADD COLUMN IF NOT EXISTS owner_user_id text`,
+  `CREATE TABLE IF NOT EXISTS vradio_senders (
+     wave_number integer NOT NULL,
+     user_id text NOT NULL,
+     PRIMARY KEY (wave_number, user_id)
+   )`
 ]);
 
 // Columns returned to callers. The audio bytes are never part of this list.
@@ -172,6 +186,42 @@ class VoiceRadioStore {
       );
     }
     return { ok: true, wave: waveNumber, created: !existing.rows.length };
+  }
+
+  // A member claims an unused wave number. Existing waves are never taken over.
+  async createOwnedWave({ wave, code, userId, limit = 3 }) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = (await scryptAsync(code, salt)).toString('hex');
+    const owned = await this.pool.query('SELECT count(*)::int AS total FROM vradio_waves WHERE owner_user_id = $1', [userId]);
+    if (owned.rows[0].total >= limit) return { ok: false, code: 'LIMIT' };
+    const result = await this.pool.query(
+      `INSERT INTO vradio_waves (wave_number, code_salt, code_hash, created_by, updated_by, owner_user_id)
+       VALUES ($1, $2, $3, $4, $4, $4) ON CONFLICT (wave_number) DO NOTHING`,
+      [wave, salt, hash, userId]
+    );
+    return result.rowCount ? { ok: true } : { ok: false, code: 'TAKEN' };
+  }
+
+  async isWaveOwner(wave, userId) {
+    const result = await this.pool.query(
+      'SELECT 1 FROM vradio_waves WHERE wave_number = $1 AND owner_user_id = $2', [wave, userId]);
+    return result.rows.length > 0;
+  }
+
+  async canSend(wave, userId) {
+    if (await this.isWaveOwner(wave, userId)) return true;
+    const result = await this.pool.query(
+      'SELECT 1 FROM vradio_senders WHERE wave_number = $1 AND user_id = $2', [wave, userId]);
+    return result.rows.length > 0;
+  }
+
+  async setSender(wave, userId, allowed) {
+    await this.pool.query(
+      allowed
+        ? 'INSERT INTO vradio_senders (wave_number, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING'
+        : 'DELETE FROM vradio_senders WHERE wave_number = $1 AND user_id = $2',
+      [wave, userId]
+    );
   }
 
   async getWave(wave) {

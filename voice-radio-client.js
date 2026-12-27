@@ -194,12 +194,21 @@
     const blob = new root.Blob([result.audio], { type: result.mimeType || 'audio/mpeg' });
     playerUrl = root.URL.createObjectURL(blob);
     const player = el('vr-player');
-    if (player) player.src = playerUrl;
+    if (player) {
+      player.src = playerUrl;
+      player.onplay = () => { setAir('rx'); emit('vradio:heard', { recordingId }); };
+      player.onpause = player.onended = () => setAir('incoming');
+    }
     return true;
   }
 
   async function applyWaveInfo(info) {
     waveInfo = info;
+    loadVoices();
+    const link = el('vr-share-link');
+    if (link) { link.hidden = true; link.value = ''; }
+    refreshRecorderButtons();
+    setAir(info.state === 'OCCUPIED' ? 'incoming' : 'idle');
     const badge = el('vr-wave-badge');
     const recording = info.recording;
     show('vr-wave-card', true);
@@ -255,6 +264,7 @@
     leaveWaveLocally();
     const result = await emit('vradio:enter', { wave, code: input.code });
     busy = false;
+    refreshRecorderButtons();
     if (!result.ok) {
       setLed('vr-led-link', 'bad');
       setStatus(result.message || 'تعذّر دخول الموجة.', 'error');
@@ -314,6 +324,7 @@
   }
 
   function clearPreview() {
+    clearEffectsPreview();
     recordedBlob = null;
     if (previewUrl) {
       root.URL.revokeObjectURL(previewUrl);
@@ -322,6 +333,13 @@
     const preview = el('vr-preview-player');
     if (preview) preview.removeAttribute('src');
     show('vr-preview', false);
+  }
+
+  function setAir(state) {
+    const node = el('vr-air');
+    if (!node) return;
+    node.dataset.air = state;
+    node.textContent = { incoming: 'AIR INCOMING', tx: 'TRANSMITTING', rx: 'RECEIVING', rec: 'RECORDING' }[state] || 'STANDBY';
   }
 
   function refreshRecorderButtons() {
@@ -333,6 +351,7 @@
     if (stop) stop.disabled = !recorder;
     if (send) send.disabled = busy || !recordedBlob || !reservation;
     if (discard) discard.disabled = busy || (!recorder && !recordedBlob && !reservation);
+    setAir(recorder ? 'rec' : (waveInfo && waveInfo.state === 'OCCUPIED' ? 'incoming' : 'idle'));
     setLed('vr-led-rec', recorder ? 'rec' : (recordedBlob ? 'warn' : 'off'));
   }
 
@@ -380,11 +399,16 @@
 
     try {
       mediaStream = await root.navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (_error) {
+    } catch (error) {
       busy = false;
       await cancelReservation();
       refreshRecorderButtons();
-      setStatus('لم يُسمح باستخدام الميكروفون.', 'error');
+      const reasons = {
+        NotAllowedError: 'إذن الميكروفون مرفوض. فعّله من إعدادات الموقع في المتصفح.',
+        NotFoundError: 'لا يوجد ميكروفون في هذا الجهاز.',
+        NotReadableError: 'الميكروفون مشغول بتطبيق آخر.'
+      };
+      setStatus(reasons[error && error.name] || 'تعذّر تشغيل الميكروفون.', 'error');
       return;
     }
 
@@ -424,13 +448,104 @@
     try { recorder.stop(); } catch (_error) { /* already stopped */ }
   }
 
+  let fxUrl = '';
+
+  function readEffects() {
+    const effects = {};
+    root.document.querySelectorAll('[data-fx]').forEach((box) => { effects[box.dataset.fx] = box.checked; });
+    effects.noise = Number((el('vr-fx-noise') || {}).value || 0);
+    effects.volume = Number((el('vr-fx-volume') || {}).value || 1);
+    return effects;
+  }
+
+  function clearEffectsPreview() {
+    if (fxUrl) root.URL.revokeObjectURL(fxUrl);
+    fxUrl = '';
+    const player = el('vr-fx-player');
+    if (player) { player.removeAttribute('src'); player.hidden = true; }
+  }
+
+  async function previewEffects() {
+    if (busy || !recordedBlob || !reservation) {
+      setStatus('سجّل أولاً ثم اسمع النتيجة.', 'warn');
+      return;
+    }
+    busy = true;
+    refreshRecorderButtons();
+    setStatus('جارٍ تطبيق المؤثرات…', 'idle');
+    const audio = await recordedBlob.arrayBuffer();
+    const result = await emit('vradio:preview', { recordingId: reservation.recordingId, audio, effects: readEffects(), voice: selectedVoice() }, 180000);
+    busy = false;
+    refreshRecorderButtons();
+    clearEffectsPreview();
+    const player = el('vr-fx-player');
+    if (!result.ok || !player) {
+      setStatus(result.message || 'تعذّر تطبيق المؤثرات.', 'error');
+      return;
+    }
+    fxUrl = root.URL.createObjectURL(new root.Blob([result.audio], { type: result.mimeType }));
+    player.src = fxUrl;
+    player.hidden = false;
+    setStatus('هذا ما سيسمعه المستمع', 'ok');
+  }
+
+  async function shareRecording(revoke) {
+    const recording = waveInfo && waveInfo.recording;
+    if (!recording) return;
+    const result = await emit('vradio:share', {
+      recordingId: recording.id,
+      revoke: revoke === true,
+      days: Number((el('vr-share-days') || {}).value)
+    });
+    const field = el('vr-share-link');
+    if (field) { field.hidden = true; field.value = ''; }
+    if (!result.ok) return setStatus(result.message || 'غير مصرح لك.', 'error');
+    if (revoke === true) return setStatus('أُلغيت الروابط', 'ok');
+    if (field) {
+      field.value = root.location.origin + '/r/' + result.token;
+      field.hidden = false;
+      field.select();
+    }
+    setStatus('انسخ الرابط. صالح ' + result.days + ' يوم', 'ok');
+  }
+
+  async function createWave() {
+    const result = await emit('vradio:create', { wave: input.wave, code: input.code });
+    if (!result.ok) return setStatus(result.message || 'تعذّر إنشاء الموجة.', 'error');
+    await enterWave();
+  }
+
+  async function grantSender(allowed) {
+    if (!enteredWave) return setStatus('ادخل الموجة أولاً.', 'warn');
+    const result = await emit('vradio:grant', { wave: enteredWave, memberCode: (el('vr-member') || {}).value, allowed });
+    setStatus(result.ok ? (allowed ? 'تم التخويل' : 'سُحب التخويل') : (result.message || 'تعذّر التنفيذ.'), result.ok ? 'ok' : 'error');
+  }
+
+  async function loadVoices() {
+    const select = el('vr-voice');
+    if (!select || select.options.length > 1) return;
+    const result = await emit('cia-voice:status', {});
+    if (!result.ok || select.options.length > 1) return;
+    (result.presets || []).filter((preset) => preset.available && preset.credentialReady).forEach((preset) => {
+      const option = root.document.createElement('option');
+      option.value = preset.id;
+      option.textContent = preset.label;
+      select.appendChild(option);
+    });
+  }
+
+  function selectedVoice() {
+    return (el('vr-voice') || {}).value || '';
+  }
+
   async function publishRecording() {
     if (busy || !recordedBlob || !reservation) return;
     busy = true;
     refreshRecorderButtons();
     setStatus('جارٍ المعالجة والحفظ…', 'idle');
+    setAir('tx');
     const audio = await recordedBlob.arrayBuffer();
-    const result = await emit('vradio:publish', { recordingId: reservation.recordingId, audio }, 90000);
+    const result = await emit('vradio:publish', { recordingId: reservation.recordingId, audio, effects: readEffects(), voice: selectedVoice() }, 180000);
     busy = false;
     if (!result.ok) {
       setStatus(result.message || 'تعذّر حفظ التسجيل.', 'error');
@@ -590,7 +705,12 @@
     });
   }
 
-  function openVoiceRadio() {
+  function openVoiceRadio(wave) {
+    if (Number.isInteger(Number(wave)) && Number(wave) > 0) {
+      resetEntry('أدخل رمز الموجة للاستماع.', 'warn');
+      input.wave = String(Number(wave));
+      renderFields();
+    }
     if (!root || typeof root.showPane !== 'function') return false;
     attachSocketListeners();
     root.showPane('voice-radio-view', el('voice-radio-nav'));
@@ -616,7 +736,14 @@
     bind('vr-enter', enterWave);
     bind('vr-rec', startRecording);
     bind('vr-stop', stopRecording);
+    if (el('vr-fx-preview')) el('vr-fx-preview').addEventListener('click', previewEffects);
+    if (el('vr-fx')) el('vr-fx').addEventListener('input', clearEffectsPreview);
     bind('vr-send', publishRecording);
+    bind('vr-create', createWave);
+    bind('vr-grant', () => grantSender(true));
+    bind('vr-revoke', () => grantSender(false));
+    bind('vr-share', () => shareRecording(false));
+    bind('vr-unshare', () => shareRecording(true));
     bind('vr-discard', discardRecording);
     bind('vr-delete', () => {
       if (waveInfo && waveInfo.recording) deleteRecording(waveInfo.recording.id);

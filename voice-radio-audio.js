@@ -12,6 +12,8 @@
 
 const { spawn } = require('node:child_process');
 
+const { processVoiceAudio } = require('./cia-voice-audio-processing');
+
 const MAX_INPUT_BYTES = 4 * 1024 * 1024;
 const MAX_DURATION_MS = 120 * 1000;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -64,7 +66,29 @@ function resolveFfmpegPath(override) {
   return 'ffmpeg';
 }
 
-function transcodeToMp3(input, container, ffmpegPath) {
+// Only fixed filter strings and clamped numbers reach ffmpeg.
+function buildEffectsFilter(effects) {
+  const fx = effects || {};
+  const level = (value, fallback, max) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.max(0, Math.min(max, number)) : fallback;
+  };
+  const chain = [];
+  if (fx.radio === true) chain.push('highpass=f=400', 'lowpass=f=3000', 'acrusher=bits=8:mix=0.5');
+  if (fx.weak === true) chain.push('lowpass=f=1300', 'volume=0.55');
+  if (fx.chop === true) chain.push("volume='if(lt(mod(t,0.8),0.12),0,1)':eval=frame");
+  if (fx.drop === true) chain.push("volume='if(between(mod(t,4),2,2.8),0.12,1)':eval=frame");
+  if (fx.swell === true) chain.push('tremolo=f=0.5:d=0.7');
+  chain.push('volume=' + level(fx.volume, 1, 2).toFixed(2));
+  const noise = level(fx.noise, 0, 1);
+  if (noise > 0) {
+    return chain.join(',') + '[voice];anoisesrc=r=32000:c=pink:a=' + (noise * 0.2).toFixed(3) +
+      '[static];[voice][static]amix=inputs=2:duration=first,volume=2,alimiter=limit=0.95';
+  }
+  return chain.concat('alimiter=limit=0.95').join(',');
+}
+
+function transcodeToMp3(input, container, ffmpegPath, effects) {
   const demuxer = DEMUXERS[container];
   if (!demuxer) return Promise.reject(audioError('RADIO_AUDIO_FORMAT', 'Unsupported audio container.'));
 
@@ -77,6 +101,7 @@ function transcodeToMp3(input, container, ffmpegPath) {
     '-i', 'pipe:0',
     '-map', '0:a:0',
     '-vn',
+    ...(effects ? ['-af', buildEffectsFilter(effects)] : []),
     '-t', String(MAX_DURATION_MS / 1000 + 1),
     '-map_metadata', '-1',
     '-ac', '1',
@@ -150,7 +175,14 @@ async function normalizeRecording(rawAudio, options = {}) {
   if (!container) throw audioError('RADIO_AUDIO_FORMAT', 'Unsupported audio format.');
 
   const transcode = typeof options.transcode === 'function' ? options.transcode : transcodeToMp3;
-  const mp3 = await transcode(buffer, container, options.ffmpegPath);
+  let mp3 = await transcode(buffer, container, options.ffmpegPath);
+  const effects = options.effects && typeof options.effects === 'object' ? options.effects : null;
+  if (effects) {
+    let source = mp3;
+    // Clarity reuses the CIA Voice Studio processing engine.
+    if (effects.clarity === true) source = await processVoiceAudio(mp3, 'mp3', { clarity: 1, intensity: 0.4, depth: 0 }, options.ffmpegPath);
+    mp3 = await transcode(source, 'mp3', options.ffmpegPath, effects);
+  }
   const durationMs = estimateDurationMs(mp3.length);
   if (durationMs > MAX_DURATION_MS + 600) throw audioError('RADIO_AUDIO_TOO_LONG', 'The recording is too long.');
   if (durationMs < 400) throw audioError('RADIO_AUDIO_TOO_SHORT', 'The recording is too short.');
@@ -159,6 +191,7 @@ async function normalizeRecording(rawAudio, options = {}) {
 }
 
 module.exports = {
+  buildEffectsFilter,
   MAX_INPUT_BYTES,
   MAX_DURATION_MS,
   OUTPUT_MIME_TYPE,

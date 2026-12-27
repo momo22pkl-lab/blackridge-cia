@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('node:crypto');
+
 /*
  * BLACKRIDGE VOICE RADIO — server module (phase 1)
  *
@@ -21,6 +23,7 @@ const {
   normalizeWaveCode,
   normalizeWaveNumber
 } = require('./voice-radio-store');
+const { createShare, revokeShares } = require('./voice-radio-share');
 
 const NAV_MARKERS = Object.freeze(['id="cia-voice-studio-nav"', 'id="cia-cipher-hub-nav"']);
 const CONTENT_MARKER = '  <div class="content-area">';
@@ -130,6 +133,10 @@ function createVoiceRadioService(deps) {
     audit = async () => {},
     notifyWave = () => {},
     beforePublish = null,
+    onPublished = null,
+    onHeard = null,
+    findMember = null,
+    changeVoice = null,
     normalize = normalizeRecording,
     now = Date.now
   } = deps;
@@ -152,6 +159,36 @@ function createVoiceRadioService(deps) {
 
   function canUseWave(user, session, wave) {
     return isChief(user) || session.waves.has(wave);
+  }
+
+  // The last preview is kept so publishing sends exactly what was heard,
+  // without paying for a second voice conversion.
+  const rendered = new Map();
+
+  async function render(recordingId, raw, payload) {
+    const voice = String(payload && payload.voice || '');
+    const effects = payload && payload.effects;
+    if (!voice) return normalize(raw, { effects });
+    const key = crypto.createHash('sha256').update(JSON.stringify([voice, effects])).update(raw || '').digest('hex');
+    const cached = rendered.get(recordingId);
+    if (cached && cached.key === key) return cached.value;
+    if (typeof changeVoice !== 'function') throw Object.assign(new Error(), { userMessage: 'تغيير الصوت غير متاح.' });
+    const clean = await normalize(raw);
+    let converted;
+    try {
+      converted = await changeVoice(clean.audio, voice);
+    } catch (error) {
+      throw Object.assign(new Error(), { userMessage: error && error.name === 'VoiceStudioError' ? error.message : 'تعذّر تغيير الصوت.' });
+    }
+    const value = await normalize(toAudioBuffer(converted), { effects });
+    rendered.set(recordingId, { key, value });
+    if (rendered.size > 20) rendered.delete(rendered.keys().next().value);
+    return value;
+  }
+
+  function renderFailure(error) {
+    if (error && error.userMessage) return fail('RADIO_AUDIO_INVALID', { message: error.userMessage });
+    return fail(error && MESSAGES[error.code] ? error.code : 'RADIO_AUDIO_INVALID');
   }
 
   async function guarded(fn) {
@@ -226,6 +263,7 @@ function createVoiceRadioService(deps) {
         if (!canUseWave(user, session, wave)) return fail('WAVE_NOT_ENTERED');
         const actor = describe(user);
         if (!rate.take(`reserve:${actor.id}`, RESERVE_RATE)) return fail('RATE_LIMITED');
+        if (!isChief(user) && !(await store.canSend(wave, actor.id))) return fail('FORBIDDEN', { message: 'لست مخوّلاً بالإرسال على هذه الموجة.' });
 
         const result = await store.reserve({ wave, owner: actor });
         if (!result.ok) {
@@ -254,6 +292,23 @@ function createVoiceRadioService(deps) {
       });
     },
 
+    preview(user, session, payload) {
+      return guarded(async (store) => {
+        const actor = describe(user);
+        if (!rate.take(`preview:${actor.id}`, PUBLISH_RATE)) return fail('RATE_LIMITED');
+        const reservation = await store.getRecording(String(payload && payload.recordingId || ''));
+        if (!reservation || reservation.ownerUserId !== actor.id || reservation.status !== 'RESERVED') {
+          return fail('RESERVATION_LOST');
+        }
+        try {
+          const processed = await render(reservation.id, toAudioBuffer(payload && payload.audio), payload);
+          return { ok: true, audio: processed.audio, mimeType: processed.mimeType };
+        } catch (error) {
+          return renderFailure(error);
+        }
+      });
+    },
+
     publish(user, session, payload) {
       return guarded(async (store) => {
         const actor = describe(user);
@@ -265,12 +320,15 @@ function createVoiceRadioService(deps) {
           return fail('RESERVATION_LOST');
         }
 
+        // Permission may have been withdrawn since the reservation.
+        if (!isChief(user) && !(await store.canSend(reservation.waveNumber, actor.id))) return fail('FORBIDDEN', { message: 'لست مخوّلاً بالإرسال على هذه الموجة.' });
+
         const raw = toAudioBuffer(payload && payload.audio);
         let processed;
         try {
-          processed = await normalize(raw);
+          processed = await render(recordingId, raw, payload);
         } catch (error) {
-          return fail(error && MESSAGES[error.code] ? error.code : 'RADIO_AUDIO_INVALID');
+          return renderFailure(error);
         }
 
         // Phase 3 hook: speech-to-text + the existing profanity/warning system run here,
@@ -299,7 +357,66 @@ function createVoiceRadioService(deps) {
         });
         if (!published) return fail('RESERVATION_LOST');
         notifyWave(published.waveNumber, 'vradio:wave', { wave: published.waveNumber, state: 'OCCUPIED' });
+        // A notification failure must never undo a saved recording.
+        if (typeof onPublished === 'function') {
+          Promise.resolve().then(() => onPublished(user, published)).catch(() => {});
+        }
         return { ok: true, recording: publicRecording(published, actor.id) };
+      });
+    },
+
+    share(user, session, payload) {
+      return guarded(async (store) => {
+        const actor = describe(user);
+        if (!rate.take(`share:${actor.id}`, PUBLISH_RATE)) return fail('RATE_LIMITED');
+        const rec = await store.getRecording(String(payload && payload.recordingId || ''));
+        if (!rec || rec.status !== 'ACTIVE') return fail('RESERVATION_LOST', { message: 'التسجيل غير موجود.' });
+        const chief = isChief(user);
+        if (!chief && rec.ownerUserId !== actor.id) return fail('FORBIDDEN');
+        if (payload.revoke === true) {
+          if (!chief) return fail('FORBIDDEN');
+          return { ok: true, revoked: await revokeShares(store.pool, rec.id) };
+        }
+        const asked = Number(payload.days);
+        const days = chief && Number.isInteger(asked) && asked >= 1 && asked <= 365 ? asked : 7;
+        return { ok: true, days, token: await createShare(store.pool, rec.id, actor.id, days) };
+      });
+    },
+
+    create(user, payload) {
+      return guarded(async (store) => {
+        const actor = describe(user);
+        if (!rate.take(`create:${actor.id}`, PUBLISH_RATE)) return fail('RATE_LIMITED');
+        const wave = normalizeWaveNumber(payload && payload.wave);
+        const code = normalizeWaveCode(payload && payload.code);
+        if (!wave || !code) return fail('INVALID_WAVE', { message: 'رقم الموجة أو الرمز غير صالح.' });
+        const result = await store.createOwnedWave({ wave, code, userId: actor.id });
+        if (result.ok) return { ok: true, wave };
+        return fail('FORBIDDEN', { message: result.code === 'LIMIT' ? 'وصلت إلى الحد: 3 موجات.' : 'رقم الموجة مستخدم.' });
+      });
+    },
+
+    grant(user, payload) {
+      return guarded(async (store) => {
+        const actor = describe(user);
+        if (!rate.take(`grant:${actor.id}`, PUBLISH_RATE)) return fail('RATE_LIMITED');
+        const wave = normalizeWaveNumber(payload && payload.wave);
+        if (!wave || !(isChief(user) || await store.isWaveOwner(wave, actor.id))) {
+          return fail('FORBIDDEN', { message: 'هذا لمالك الموجة أو القائد فقط.' });
+        }
+        const member = typeof findMember === 'function' ? findMember(String(payload.memberCode || '').trim()) : null;
+        if (!member) return fail('FORBIDDEN', { message: 'لا يوجد عضو بهذا الكود العسكري.' });
+        await store.setSender(wave, member.id, payload.allowed === true);
+        return { ok: true };
+      });
+    },
+
+    heard(user, session, payload) {
+      return guarded(async (store) => {
+        const rec = await store.getRecording(String(payload && payload.recordingId || ''));
+        if (!rec || !(isChief(user) || session.waves.has(rec.waveNumber))) return fail('FORBIDDEN');
+        if (typeof onHeard === 'function') await onHeard(user, rec);
+        return { ok: true };
       });
     },
 
@@ -423,6 +540,10 @@ function registerVoiceRadioSocket(socket, context) {
     describeUser: context.describeUser,
     audit: context.audit,
     beforePublish: context.beforePublish,
+    onPublished: context.onPublished,
+    onHeard: context.onHeard,
+    findMember: context.findMember,
+    changeVoice: context.changeVoice,
     notifyWave: (wave, event, payload) => notifyWaveListeners(wave, event, payload, context.isChief),
     normalize: context.normalize,
     now: context.now
@@ -448,7 +569,12 @@ function registerVoiceRadioSocket(socket, context) {
   handle('vradio:wave-state', (user, payload) => service.waveState(user, session, payload));
   handle('vradio:reserve', (user, payload) => service.reserve(user, session, payload));
   handle('vradio:cancel', (user, payload) => service.cancel(user, session, payload));
+  handle('vradio:preview', (user, payload) => service.preview(user, session, payload));
   handle('vradio:publish', (user, payload) => service.publish(user, session, payload));
+  handle('vradio:share', (user, payload) => service.share(user, session, payload));
+  handle('vradio:create', (user, payload) => service.create(user, payload));
+  handle('vradio:grant', (user, payload) => service.grant(user, payload));
+  handle('vradio:heard', (user, payload) => service.heard(user, session, payload));
   handle('vradio:listen', (user, payload) => service.listen(user, session, payload));
   handle('vradio:remove', (user, payload) => service.remove(user, session, payload));
   handle('vradio:chief:overview', (user) => service.chiefOverview(user));
@@ -481,6 +607,8 @@ function buildPane() {
     '        <div class="vr-device">',
     '          <div class="vr-antenna" aria-hidden="true"></div>',
     '          <div class="vr-plate" aria-hidden="true"><span>BLACKRIDGE · SIGNAL CORPS</span><span>MODEL VR-1</span></div>',
+    '          <div class="vr-knobs" aria-hidden="true"><i></i><i></i></div>',
+    '          <div class="vr-air" id="vr-air" data-air="idle" dir="ltr">STANDBY</div>',
     '          <div class="vr-top">',
     '            <div class="vr-speaker" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>',
     '            <div class="vr-leds"><span class="vr-led" id="vr-led-link" title="حالة الدخول"></span><span class="vr-led" id="vr-led-wave" title="حالة الموجة"></span><span class="vr-led" id="vr-led-rec" title="التسجيل"></span></div>',
@@ -492,12 +620,18 @@ function buildPane() {
     '          </div>',
     `          <div class="vr-keypad" id="vr-keypad">${keys}</div>`,
     '          <button type="button" class="vr-enter" id="vr-enter">دخول الموجة</button>',
+    '          <button type="button" class="vr-btn vr-btn--ghost" id="vr-create">إنشاء موجة بهذا الرقم والرمز</button>',
     '          <div class="vr-wave-card" id="vr-wave-card" hidden>',
     '            <div class="vr-wave-badge" id="vr-wave-badge">الموجة فارغة</div>',
     '            <div class="vr-owner" id="vr-owner"></div>',
     '          </div>',
+    '          <details class="vr-fx"><summary>المخوّلون بالإرسال (للمالك والقائد)</summary><input type="text" id="vr-member" placeholder="الكود العسكري" aria-label="الكود العسكري"><button type="button" class="vr-btn" id="vr-grant">تخويل</button><button type="button" class="vr-btn vr-btn--ghost" id="vr-revoke">سحب التخويل</button></details>',
     '          <div class="vr-player" id="vr-player-block" hidden>',
     '            <audio id="vr-player" controls preload="none"></audio>',
+    '            <button type="button" class="vr-btn" id="vr-share">مشاركة خارجية</button>',
+    '            <label class="vr-owner-row">مدة الرابط بالأيام (للقائد)<input type="number" id="vr-share-days" min="1" max="365" value="7"></label>',
+    '            <input type="text" id="vr-share-link" readonly hidden dir="ltr" aria-label="رابط المشاركة">',
+    '            <button type="button" class="vr-btn vr-btn--ghost" id="vr-unshare">إلغاء كل الروابط (للقائد)</button>',
     '            <button type="button" class="vr-btn vr-btn--danger" id="vr-delete" hidden>حذف التسجيل</button>',
     '          </div>',
     '          <div class="vr-recorder" id="vr-recorder" hidden>',
@@ -509,6 +643,7 @@ function buildPane() {
     '              <button type="button" class="vr-btn vr-btn--send" id="vr-send" disabled>حفظ وإرسال</button>',
     '              <button type="button" class="vr-btn vr-btn--ghost" id="vr-discard" disabled>إلغاء</button>',
     '            </div>',
+    '            <fieldset class="vr-fx" id="vr-fx"><legend>المؤثرات</legend><label style="grid-column:1/-1">تغيير الصوت (يُرسل التسجيل إلى ElevenLabs)<select id="vr-voice"><option value="">صوتي الأصلي</option></select></label><label><input type="checkbox" data-fx="radio"> راديو عسكري قديم</label><label><input type="checkbox" data-fx="chop"> تقطيع الإشارة</label><label><input type="checkbox" data-fx="drop"> انخفاض مفاجئ</label><label><input type="checkbox" data-fx="swell"> ارتفاع وانخفاض</label><label><input type="checkbox" data-fx="weak"> إشارة ضعيفة</label><label><input type="checkbox" data-fx="clarity"> تحسين الوضوح</label><label>تشويش STATIC<input type="range" id="vr-fx-noise" min="0" max="1" step="0.1" value="0"></label><label>مستوى الصوت<input type="range" id="vr-fx-volume" min="0.2" max="2" step="0.1" value="1"></label><button type="button" class="vr-btn" id="vr-fx-preview">سماع النتيجة</button><audio id="vr-fx-player" controls hidden></audio></fieldset>',
     '            <div class="vr-preview" id="vr-preview" hidden><label for="vr-preview-player">استمع قبل الإرسال</label><audio id="vr-preview-player" controls></audio></div>',
     '          </div>',
     '        </div>',

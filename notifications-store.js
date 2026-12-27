@@ -691,6 +691,23 @@ class NotificationsStore {
     });
   }
 
+  async markListened(userId, relatedId) {
+    if (this.pool) {
+      await this.pool.query(
+        `UPDATE notifications
+         SET acknowledged_at = COALESCE(acknowledged_at, NOW()), read_at = COALESCE(read_at, NOW()), status = 'ACKNOWLEDGED'
+         WHERE user_id = $1 AND related_id = $2 AND type = 'RADIO_MESSAGE'`,
+        [String(userId || ''), String(relatedId || '')]
+      );
+      return;
+    }
+    this.updateFallback(userId, (row) => row.relatedId === relatedId && row.type === 'RADIO_MESSAGE', (row, stamp) => {
+      row.acknowledgedAt = row.acknowledgedAt || stamp;
+      row.readAt = row.readAt || stamp;
+      row.status = 'ACKNOWLEDGED';
+    });
+  }
+
   updateFallback(userId, predicate, update) {
     const ownId = String(userId || '');
     const stamp = new Date().toISOString();
