@@ -235,3 +235,6 @@
 #voice-radio-view .vr-keypad,#voice-radio-view .vr-recorder{background:none;border:0;box-shadow:none}
 #voice-radio-view .vr-wave-card{background:#0d1a12;border-color:#050606}
 #voice-radio-view .vr-wave-card *{color:#9fe0b4}
+#voice-radio-view .vr-fx{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px;padding:10px;border:1px solid #34393a;border-radius:8px;color:#cfd8d3;font-size:13px}
+#voice-radio-view .vr-fx input[type=range]{width:100%}
+#voice-radio-view .vr-fx button,#voice-radio-view .vr-fx audio{grid-column:1/-1}

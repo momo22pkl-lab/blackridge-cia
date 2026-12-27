@@ -321,6 +321,7 @@
   }
 
   function clearPreview() {
+    clearEffectsPreview();
     recordedBlob = null;
     if (previewUrl) {
       root.URL.revokeObjectURL(previewUrl);
@@ -444,6 +445,47 @@
     try { recorder.stop(); } catch (_error) { /* already stopped */ }
   }
 
+  let fxUrl = '';
+
+  function readEffects() {
+    const effects = {};
+    root.document.querySelectorAll('[data-fx]').forEach((box) => { effects[box.dataset.fx] = box.checked; });
+    effects.noise = Number((el('vr-fx-noise') || {}).value || 0);
+    effects.volume = Number((el('vr-fx-volume') || {}).value || 1);
+    return effects;
+  }
+
+  function clearEffectsPreview() {
+    if (fxUrl) root.URL.revokeObjectURL(fxUrl);
+    fxUrl = '';
+    const player = el('vr-fx-player');
+    if (player) { player.removeAttribute('src'); player.hidden = true; }
+  }
+
+  async function previewEffects() {
+    if (busy || !recordedBlob || !reservation) {
+      setStatus('سجّل أولاً ثم اسمع النتيجة.', 'warn');
+      return;
+    }
+    busy = true;
+    refreshRecorderButtons();
+    setStatus('جارٍ تطبيق المؤثرات…', 'idle');
+    const audio = await recordedBlob.arrayBuffer();
+    const result = await emit('vradio:preview', { recordingId: reservation.recordingId, audio, effects: readEffects() }, 90000);
+    busy = false;
+    refreshRecorderButtons();
+    clearEffectsPreview();
+    const player = el('vr-fx-player');
+    if (!result.ok || !player) {
+      setStatus(result.message || 'تعذّر تطبيق المؤثرات.', 'error');
+      return;
+    }
+    fxUrl = root.URL.createObjectURL(new root.Blob([result.audio], { type: result.mimeType }));
+    player.src = fxUrl;
+    player.hidden = false;
+    setStatus('هذا ما سيسمعه المستمع', 'ok');
+  }
+
   async function publishRecording() {
     if (busy || !recordedBlob || !reservation) return;
     busy = true;
@@ -451,7 +493,7 @@
     setStatus('جارٍ المعالجة والحفظ…', 'idle');
     setAir('tx');
     const audio = await recordedBlob.arrayBuffer();
-    const result = await emit('vradio:publish', { recordingId: reservation.recordingId, audio }, 90000);
+    const result = await emit('vradio:publish', { recordingId: reservation.recordingId, audio, effects: readEffects() }, 90000);
     busy = false;
     if (!result.ok) {
       setStatus(result.message || 'تعذّر حفظ التسجيل.', 'error');
@@ -637,6 +679,8 @@
     bind('vr-enter', enterWave);
     bind('vr-rec', startRecording);
     bind('vr-stop', stopRecording);
+    if (el('vr-fx-preview')) el('vr-fx-preview').addEventListener('click', previewEffects);
+    if (el('vr-fx')) el('vr-fx').addEventListener('input', clearEffectsPreview);
     bind('vr-send', publishRecording);
     bind('vr-discard', discardRecording);
     bind('vr-delete', () => {

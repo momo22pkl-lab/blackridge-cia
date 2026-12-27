@@ -254,6 +254,23 @@ function createVoiceRadioService(deps) {
       });
     },
 
+    preview(user, session, payload) {
+      return guarded(async (store) => {
+        const actor = describe(user);
+        if (!rate.take(`preview:${actor.id}`, PUBLISH_RATE)) return fail('RATE_LIMITED');
+        const reservation = await store.getRecording(String(payload && payload.recordingId || ''));
+        if (!reservation || reservation.ownerUserId !== actor.id || reservation.status !== 'RESERVED') {
+          return fail('RESERVATION_LOST');
+        }
+        try {
+          const processed = await normalize(toAudioBuffer(payload && payload.audio), { effects: payload && payload.effects });
+          return { ok: true, audio: processed.audio, mimeType: processed.mimeType };
+        } catch (error) {
+          return fail(error && MESSAGES[error.code] ? error.code : 'RADIO_AUDIO_INVALID');
+        }
+      });
+    },
+
     publish(user, session, payload) {
       return guarded(async (store) => {
         const actor = describe(user);
@@ -268,7 +285,7 @@ function createVoiceRadioService(deps) {
         const raw = toAudioBuffer(payload && payload.audio);
         let processed;
         try {
-          processed = await normalize(raw);
+          processed = await normalize(raw, { effects: payload && payload.effects });
         } catch (error) {
           return fail(error && MESSAGES[error.code] ? error.code : 'RADIO_AUDIO_INVALID');
         }
@@ -448,6 +465,7 @@ function registerVoiceRadioSocket(socket, context) {
   handle('vradio:wave-state', (user, payload) => service.waveState(user, session, payload));
   handle('vradio:reserve', (user, payload) => service.reserve(user, session, payload));
   handle('vradio:cancel', (user, payload) => service.cancel(user, session, payload));
+  handle('vradio:preview', (user, payload) => service.preview(user, session, payload));
   handle('vradio:publish', (user, payload) => service.publish(user, session, payload));
   handle('vradio:listen', (user, payload) => service.listen(user, session, payload));
   handle('vradio:remove', (user, payload) => service.remove(user, session, payload));
@@ -511,6 +529,7 @@ function buildPane() {
     '              <button type="button" class="vr-btn vr-btn--send" id="vr-send" disabled>حفظ وإرسال</button>',
     '              <button type="button" class="vr-btn vr-btn--ghost" id="vr-discard" disabled>إلغاء</button>',
     '            </div>',
+    '            <fieldset class="vr-fx" id="vr-fx"><legend>المؤثرات</legend><label><input type="checkbox" data-fx="radio"> راديو عسكري قديم</label><label><input type="checkbox" data-fx="chop"> تقطيع الإشارة</label><label><input type="checkbox" data-fx="drop"> انخفاض مفاجئ</label><label><input type="checkbox" data-fx="swell"> ارتفاع وانخفاض</label><label><input type="checkbox" data-fx="weak"> إشارة ضعيفة</label><label><input type="checkbox" data-fx="clarity"> تحسين الوضوح</label><label>تشويش STATIC<input type="range" id="vr-fx-noise" min="0" max="1" step="0.1" value="0"></label><label>مستوى الصوت<input type="range" id="vr-fx-volume" min="0.2" max="2" step="0.1" value="1"></label><button type="button" class="vr-btn" id="vr-fx-preview">سماع النتيجة</button><audio id="vr-fx-player" controls hidden></audio></fieldset>',
     '            <div class="vr-preview" id="vr-preview" hidden><label for="vr-preview-player">استمع قبل الإرسال</label><audio id="vr-preview-player" controls></audio></div>',
     '          </div>',
     '        </div>',
