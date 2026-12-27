@@ -7,7 +7,7 @@ const DESCRIPTIONS = { 'CIA CHIEF': 'قائد القطاع (المستوى 4)', 
 
 function identity(state) {
   const s = (state && state.settings) || {};
-  return { sector: s.sectorName || DEFAULT_SECTOR, titles: { ...DEFAULT_TITLES, ...(s.rankTitles || {}) } };
+  return { changedAt: ((s.identityHistory || [])[0] || {}).at || null, sector: s.sectorName || DEFAULT_SECTOR, titles: { ...DEFAULT_TITLES, ...(s.rankTitles || {}) } };
 }
 let reader = () => null;
 const configure = (fn) => { reader = fn; };

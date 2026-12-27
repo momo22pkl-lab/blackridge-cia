@@ -1,14 +1,18 @@
 'use strict';
 (() => {
   const DEF = { 'CIA CHIEF': ['CIA CHIEF'], 'SUPREME COMMANDER': ['Senior Commander CIA', 'SUPREME COMMANDER'], 'HIGH COMMANDER': ['High Commander', 'HIGH COMMANDER'], AGENT: ['Agent', 'AGENT'] };
-  let map = new Map(), re = null, last = '', sock = null;
+  let map = new Map(), re = null, last = '', sock = null, changedAt = null;
   const seen = new WeakMap();
   const swap = (s) => (re ? s.replace(re, (m) => map.get(m)) : s);
   const skip = 'script,style,textarea,[contenteditable],[data-no-rename],#support-thread-history,#br-cipher-audit-list,#morse-audit-list,#radio-live-log-list,#chat-messages-box,#daily-audit-list,#ibp-messages-list';
   function text(node) {
     const p = node.parentElement;
-    if (!p || p.closest(skip)) return;
+    if (!p) return;
     let rec = seen.get(node);
+    if (p.closest(skip)) { // restore the original wording inside historical containers
+      if (rec && rec.out === node.data && rec.src !== node.data) node.data = rec.out = rec.src;
+      return;
+    }
     if (!rec || rec.out !== node.data) rec = { src: node.data };
     rec.out = swap(rec.src);
     seen.set(node, rec);
@@ -16,18 +20,47 @@
     if (p.tagName === 'OPTION' && !p.hasAttribute('value')) p.value = p.value; // keep the technical value
     node.data = rec.out;
   }
+  const ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
+  function attrs(node) {
+    if (node.closest('[data-no-rename]')) return;
+    const saved = seen.get(node) || {};
+    for (const name of ATTRS) {
+      const now = node.getAttribute(name);
+      if (now === null) continue;
+      let rec = saved[name];
+      if (!rec || rec.out !== now) rec = saved[name] = { src: now };
+      rec.out = swap(rec.src);
+      if (rec.out !== now) node.setAttribute(name, rec.out);
+    }
+    seen.set(node, saved);
+  }
+  for (const name of ['alert', 'confirm', 'prompt']) {
+    const native = window[name].bind(window);
+    window[name] = (message = '', ...rest) => native(swap(String(message)), ...rest);
+  }
+  let pageTitle = null, shownTitle = null;
   function walk(root) {
     if (root.nodeType === 3) return text(root);
+    if (root.nodeType === 1) [root, ...root.querySelectorAll('[placeholder],[title],[aria-label],[alt]')].forEach(attrs);
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let n = w.nextNode(); n; n = w.nextNode()) text(n);
   }
-  function configure({ sector, titles }) {
+  // Documents created before the first rename keep their original wording.
+  window.sectorKeepHistory = (element, date) => {
+    if (!element) return;
+    element.toggleAttribute('data-no-rename', !!(date && (!changedAt || date < changedAt)));
+    walk(element);
+  };
+  function configure({ sector, titles, changedAt: since }) {
+    changedAt = since;
     map = new Map();
-    for (const [id, forms] of Object.entries(DEF)) if (titles[id] !== forms[0]) forms.forEach((f) => map.set(f, titles[id]));
+    for (const [id, forms] of Object.entries(DEF)) if (titles[id] !== forms[0] || id === 'CIA CHIEF') forms.forEach((f) => map.set(f, titles[id]));
     if (sector !== 'CIA') map.set('CIA', sector);
     const keys = [...map.keys()].sort((a, b) => b.length - a.length);
     re = keys.length ? new RegExp('\\b(?:' + keys.join('|') + ')\\b', 'g') : null;
     walk(document.body);
+    if (document.title !== shownTitle) pageTitle = document.title;
+    document.title = shownTitle = swap(pageTitle);
   }
   async function load() {
     try {
@@ -75,7 +108,7 @@
   button.style.display = 'none';
   const anchor = document.getElementById('chief-nav');
   if (anchor) anchor.after(button);
-  new MutationObserver((list) => list.forEach((m) => (m.type === 'characterData' ? text(m.target) : m.addedNodes.forEach(walk)))).observe(document.body, { childList: true, subtree: true, characterData: true });
+  new MutationObserver((list) => list.forEach((m) => (m.type === 'characterData' ? text(m.target) : m.type === 'attributes' ? attrs(m.target) : m.addedNodes.forEach(walk)))).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
   setInterval(() => {
     const current = typeof ciaSocket !== 'undefined' ? ciaSocket : null;
     if (current && current !== sock) { sock = current; sock.on('identity:changed', load); }
