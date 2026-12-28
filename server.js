@@ -166,6 +166,7 @@ io.use((socket, next) => {
 siteName.configureSiteName(() => (state && state.settings ? state.settings.siteName : ''));
 app.use(siteName.createSiteNameRewriter());
 const brandImage = require('./brand-image');
+const legalNotice = require('./legal-notice');
 const brandStore = brandImage.createStore({ databaseUrl: process.env.DATABASE_URL, dir: path.join(__dirname, '.blackridge-data', 'brand') });
 app.use(brandImage.middleware(() => state, brandStore));
 app.get('/brand-image.json', (req, res) => res.set('Cache-Control', 'no-store').json({ id: brandImage.currentId(state) }));
@@ -246,6 +247,7 @@ const publicAssets = Object.freeze({
   '/site-name-client.js': 'site-name-client.js',
   '/sector-identity-client.js': 'sector-identity-client.js',
   '/brand-image-client.js': 'brand-image-client.js',
+  '/legal-notice-client.js': 'legal-notice-client.js',
   '/blackridge-cipher.css': 'blackridge-cipher.css',
   '/blackridge-cipher.js': 'blackridge-cipher.js',
   '/cia-cipher-hub.css': 'cia-cipher-hub.css',
@@ -2253,6 +2255,7 @@ function sessionSet(userId) {
 }
 
 function markLogin(socket, user, options = {}) {
+  legalNotice.begin(socket, user);
   const set =
     sessionSet(user.id);
 
@@ -2400,6 +2403,7 @@ const permissionCenter = createPermissionCenter({
 permissionCenter.route(app);
 
 io.on('connection', (socket) => {
+  legalNotice.register(socket, { getUser: getUserById, saveState });
   permissionCenter.attach(socket, () => state.cia_users);
   socket.on('osd:sso:issue', (payload, callback) => {
     if (typeof callback !== 'function') return;
