@@ -20,12 +20,8 @@
     .ln-frame{background:#050203;color:#eadede;border:1px solid #7a0c14;outline:1px solid #3d060a;outline-offset:-7px;padding:20px;font-family:Tahoma,Arial,sans-serif;line-height:1.8}
     .ln-frame h2{color:#c4222e;font-size:1.25rem;text-align:center;border-bottom:1px solid #5c0910;padding-bottom:8px;margin:0 0 10px}
     .ln-frame p{font-size:.92rem;margin:0 0 8px}
-    #ln-banner{margin:10px 0;max-height:240px;overflow:auto;text-align:start}
     #ln-toast{position:fixed;bottom:12px;inset-inline:12px;margin-inline:auto;max-width:420px;max-height:45vh;overflow:auto;z-index:9500}
     #ln-toast button{display:block;width:100%;padding:8px;background:#3d060a;color:#eadede;border:1px solid #7a0c14}`));
-  const banner = el('div', 'ln-frame'); banner.id = 'ln-banner';
-  banner.append(block(TEXT.ar), block(TEXT.en));
-  document.getElementById('login-mode')?.parentElement.querySelector('.classified-stamp')?.before(banner);
 
   function show() {
     if (document.getElementById('ln-toast')) return;
