@@ -320,6 +320,15 @@ function inspectMessage(value, configuredTerms) {
   }
 
   if (morseDecoded) return null;
+  // Letters split by spaces, digits or symbols.
+  for (const rule of rules) {
+    const letters = [...rule.term];
+    if (letters.length < 3 || !letters.every((c) => /\p{L}/u.test(c))) continue;
+    const spaced = new RegExp(`(?<!\\p{L})${letters.map((c) => `${c}+`).join('[^\\p{L}]+')}(?!\\p{L})`, 'u');
+    if (spaced.test(normalized)) {
+      return { type: 'OBFUSCATED_PROFANITY', level: 3, reason: 'SPACED_LETTERS_BYPASS', source: 'spacing' };
+    }
+  }
   for (const variant of deobfuscationVariants(source)) {
     const candidate = normalizeMessage(variant.value);
     for (const rule of rules) {

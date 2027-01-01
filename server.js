@@ -2408,6 +2408,127 @@ const permissionCenter = createPermissionCenter({
 });
 permissionCenter.route(app);
 
+const voiceGuard = require('./radio-voice-guard');
+console.log(`[VOICE GUARD] ${voiceGuard.enabled() ? 'enabled' : 'DISABLED: set STT_API_KEY'}`);
+
+const GATE_SKIP_EVENTS = /^(security:|auth:|presence:|radio:voice:|radio:ice|radio:admin:)|blocked|terms/i;
+const GATE_SKIP_KEYS = /^(id|\w*Id|publicCode|\w*[Pp]assword|token|avatar|photo|image|audio|sdp|candidate|url)$/;
+
+function profanityTerms() {
+  return [getSecurityBlockedTerms().join('\n'), process.env.CIA_SECURITY_BLOCKED_TERMS || ''].filter(Boolean).join('\n');
+}
+
+function findProfanity(value, terms, event, key = '', depth = 0) {
+  if (GATE_SKIP_KEYS.test(key) || depth > 8) return '';
+  if (typeof value === 'string') {
+    if (value.startsWith('data:')) return '';
+    if (/^\s*[[{]/.test(value)) {
+      try { return findProfanity(JSON.parse(value), terms, event, key, depth + 1); } catch (error) { /* plain text */ }
+    }
+    for (let at = 0; at < value.length; at += 7000) {
+      const detection = inspectMessage(value.slice(at, at + 7000), terms);
+      if (!detection || !isProfanityDetection(detection)) continue;
+      // Do not punish an edit for text that was already stored.
+      if (/update|save|data:set|edit/i.test(event) && JSON.stringify(state).includes(JSON.stringify(value))) return '';
+      return value.slice(at, at + 7000);
+    }
+    return '';
+  }
+  if (value && typeof value === 'object' && !Buffer.isBuffer(value)) {
+    for (const [childKey, child] of Object.entries(value)) {
+      const hit = findProfanity(child, terms, event, childKey, depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return '';
+}
+
+// Everyone sharing a wave with this user, the user included.
+function radioListenersOf(userId) {
+  const ids = new Set();
+  for (const members of radioChannels.values()) {
+    const list = [...members.keys()];
+    if (list.some((id) => String(io.sockets.sockets.get(id)?.userId) === String(userId))) list.forEach((id) => ids.add(id));
+  }
+  return ids;
+}
+
+async function banFromRadio(actor, source, term) {
+  const chief = isChief(actor) || isPrimaryChief(actor);
+  if (!chief) {
+    if (isRadioBanned(actor)) return;
+    if (!Array.isArray(state.cia_radio_bans)) state.cia_radio_bans = [];
+    state.cia_radio_bans.push({ userId: actor.id, publicCode: clean(actor.publicCode, 100), name: clean(actor.identity?.fullName || actor.name, 160) });
+    // Live voice only: recordings are blocked before anyone hears them.
+    if (source === 'RADIO_VOICE') {
+      for (const id of radioListenersOf(actor.id)) io.to(id).emit('radio:scramble');
+    }
+    for (const target of io.sockets.sockets.values()) {
+      if (String(target.userId) !== String(actor.id)) continue;
+      releaseRadioTransmission(target.id);
+      removeRadioMember(target.id, false);
+      target.emit('radio:removed', { message: 'مُنعت من الراديو بسبب لفظ مسيء. القائد وحده يعيدك.' });
+    }
+  }
+  const incident = recordSecurityEvent({
+    actor,
+    target: actor,
+    action: chief ? 'PROFANITY_WARNING' : 'RADIO_BANNED',
+    type: 'PROFANITY',
+    level: chief ? 1 : 3,
+    reason: `${source}${chief ? ' // CHIEF_REPORT_ONLY' : ''}`,
+    status: 'REVIEW_REQUIRED',
+    profanityTerm: term || null
+  });
+  await notifySecurityLeadership(incident, { message: `بلاغ: لفظ مسيء على الراديو من #${clean(actor.publicCode, 100)}${chief ? ' (بلاغ فقط)' : '، وتم منعه من الراديو'}.` });
+  await saveState();
+  emitState();
+  emitRadioAdminState();
+}
+
+async function screenRadioVoice(actor, audio, mimeType, source = 'RADIO_VOICE') {
+  if (!voiceGuard.enabled()) return false;
+  const text = await voiceGuard.transcribe(audio, mimeType);
+  const detection = inspectMessage(text, profanityTerms());
+  if (!detection || !isProfanityDetection(detection)) return false;
+  await banFromRadio(actor, source, findMatchedProfanityTerm(text, detection));
+  return true;
+}
+
+io.on('connection', (socket) => {
+  socket.use((packet, next) => {
+    const [event, ...args] = packet;
+    const cb = typeof args[args.length - 1] === 'function' ? args.pop() : undefined;
+    const actor = requireSocketUser(socket);
+    if (actor && /^(vradio:|radio:(join|setChannel|ptt:start|message|code))/.test(event) && isRadioBanned(actor)) {
+      return no(cb, 'منعك القائد من استخدام الراديو.');
+    }
+    if (GATE_SKIP_EVENTS.test(event)) return next();
+    const hit = findProfanity(args, profanityTerms(), event);
+    if (!hit) return next();
+    const channel = event.toUpperCase();
+    Promise.resolve(moderateOutgoingText(actor, hit, channel))
+      .then(async (result) => {
+        if (actor && /^V?RADIO/.test(channel) && !isChief(actor) && !isPrimaryChief(actor)) await banFromRadio(actor, channel);
+        no(cb, result?.message || 'تم حظر النص بواسطة مركز الأمن.');
+      })
+      .catch((error) => { console.error('[TEXT GUARD]', error.message); no(cb, 'تعذر إرسال النص.'); });
+    return undefined;
+  });
+
+  socket.on('radio:voice:check', (payload) => {
+    const actor = requireSocketUser(socket);
+    const audio = payload?.audio;
+    if (!actor || !Buffer.isBuffer(audio) || !audio.length || audio.length > 400000) return;
+    const time = Date.now();
+    socket.voiceChecks = (socket.voiceChecks || []).filter((at) => time - at < 60000);
+    if (socket.voiceChecks.length >= 15) return;
+    socket.voiceChecks.push(time);
+    screenRadioVoice(actor, audio, clean(payload.mimeType, 60) || 'audio/webm')
+      .catch((error) => console.error('[VOICE GUARD]', error.message));
+  });
+});
+
 io.on('connection', (socket) => {
   radioArchive.register(socket, { archive: radioRecorder, store: radioStore, requireSocketUser, isChief, addAuditLog, saveState });
   legalNotice.register(socket, { getUser: getUserById, saveState });
@@ -11886,6 +12007,11 @@ io.on('connection', (socket) => {
 
 io.on('connection', (socket) => {
   registerVoiceRadioSocket(socket, {
+    beforePublish: async ({ user, actor, audio }) => {
+      const speaker = requireSocketUser(socket) || actor || user;
+      const blocked = await screenRadioVoice(speaker, audio, 'audio/webm', 'VRADIO').catch(() => false);
+      return blocked ? { ok: false, message: 'تم حظر التسجيل بسبب لفظ مسيء.' } : { ok: true };
+    },
     getStore: () => voiceRadioStore,
     requireUser: () => requireSocketUser(socket),
     isChief,
