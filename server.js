@@ -395,6 +395,7 @@ function chiefBootstrapCodesAreConfigured() {
 const EMPTY_STATE = {
   cia_users: [],
   cia_custom_radio_channels: [],
+  cia_radio_bans: [],
   cia_queue: [],
   cia_support: [],
   cia_character_queue: [],
@@ -475,7 +476,8 @@ function normalizePersistedState(parsed, source = 'persisted state') {
       global: Array.isArray(parsed.cia_chats?.global) ? parsed.cia_chats.global : [],
       private: parsed.cia_chats?.private && typeof parsed.cia_chats.private === 'object' ? parsed.cia_chats.private : {}
     },
-    cia_custom_radio_channels: normalizeCustomRadioChannels(parsed.cia_custom_radio_channels)
+    cia_custom_radio_channels: normalizeCustomRadioChannels(parsed.cia_custom_radio_channels),
+    cia_radio_bans: Array.isArray(parsed.cia_radio_bans) ? parsed.cia_radio_bans : []
   };
 
   if (loadedState.settings.rankSalaries && loadedState.settings.rankSalaries['Senior Commander CIA'] !== undefined) {
@@ -2858,11 +2860,19 @@ function emitRadioToChannel(channel, event, payload) {
   }
 }
 
+function isRadioBanned(user) {
+  return !!user && (state.cia_radio_bans || []).some((ban) => String(ban.userId) === String(user.id));
+}
+
+function radioBanList() {
+  return (state.cia_radio_bans || []).map(({ publicCode, name }) => ({ publicCode, name }));
+}
+
 function radioSocketIsEligible(socketId, channel) {
   if (!radioChannels.get(channel)?.has(socketId)) return false;
   const targetSocket = io.sockets.sockets.get(socketId);
   const user = targetSocket ? requireSocketUser(targetSocket) : null;
-  return !!user && targetSocket.radioOnline === true && targetSocket.radioChannel === channel &&
+  return !!user && !isRadioBanned(user) && targetSocket.radioOnline === true && targetSocket.radioChannel === channel &&
     user.activeService === true && user.suspended !== true && user.securityStatus === 'ACTIVE' &&
     (channel !== 'CH-3' || isLeadership(user)) &&
     (!isCustomRadioChannel(channel) || radioCustomChannelAllows(channel, user.id));
@@ -2932,6 +2942,7 @@ function radioAdminMembers(channel) {
         publicCode: clean(user.publicCode, 100),
         rank: rankLabel(user.rank),
         connectionStatus: 'متصل',
+        protected: isChief(user),
         connections: 0
       };
       membersByUser.set(key, member);
@@ -2985,6 +2996,7 @@ function emitRadioAdminState() {
     const viewer = requireSocketUser(targetSocket);
     if (targetSocket.radioAdminSubscribed === true && isChief(viewer)) {
       targetSocket.emit('radio:admin:state', { channels });
+      targetSocket.emit('radio:admin:bans', radioBanList());
     }
   }
 }
@@ -8319,11 +8331,46 @@ socket.on('member:saveIdentity', (payload, cb) => {
       if (!actor) return no(cb, 'يجب تسجيل الدخول.');
       if (!isChief(actor)) return no(cb, 'لوحة متابعة الموجات متاحة لـ CIA CHIEF فقط.');
       socket.radioAdminSubscribed = true;
+      socket.emit('radio:admin:bans', radioBanList());
       return ok(cb, { channels: radioAdminChannelList() });
     });
 
     socket.on('radio:admin:unsubscribe', (payload, cb) => {
       socket.radioAdminSubscribed = false;
+      return ok(cb);
+    });
+
+    socket.on('radio:admin:moderate', (payload, cb) => {
+      const actor = requireSocketUser(socket);
+      if (!actor) return no(cb, 'يجب تسجيل الدخول.');
+      if (!isChief(actor)) return no(cb, 'الطرد والمنع متاحان لـ CIA CHIEF فقط.');
+      const code = clean(payload?.publicCode, 100);
+      const action = payload?.action;
+      if (!code || !['kick', 'ban', 'unban'].includes(action)) return no(cb, 'طلب غير صالح.');
+      if (!Array.isArray(state.cia_radio_bans)) state.cia_radio_bans = [];
+      if (action === 'unban') {
+        state.cia_radio_bans = state.cia_radio_bans.filter((ban) => ban.publicCode !== code);
+      } else {
+        const sessions = [...io.sockets.sockets.values()]
+          .map((target) => ({ target, user: requireSocketUser(target) }))
+          .filter((entry) => entry.user && clean(entry.user.publicCode, 100) === code);
+        const user = sessions[0]?.user;
+        if (!user) return no(cb, 'العضو غير متصل.');
+        if (String(user.id) === String(actor.id) || isChief(user)) return no(cb, 'لا يمكن طرد القائد أو منعه.');
+        if (action === 'ban' && !isRadioBanned(user)) {
+          state.cia_radio_bans.push({ userId: user.id, publicCode: code, name: clean(user.identity?.fullName || user.name, 160) });
+        }
+        const message = action === 'ban' ? 'منعك القائد من استخدام الراديو.' : 'أخرجك القائد من الموجة.';
+        for (const { target } of sessions) {
+          if (![...radioChannels.values()].some((members) => members.has(target.id))) continue;
+          releaseRadioTransmission(target.id);
+          removeRadioMember(target.id, false);
+          target.emit('radio:removed', { message });
+        }
+      }
+      saveState();
+      emitState();
+      emitRadioAdminState();
       return ok(cb);
     });
 
@@ -8393,6 +8440,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
           );
         }
         if (actor.activeService !== true) return no(cb, 'يجب بدء المناوبة قبل تشغيل الراديو.');
+        if (isRadioBanned(actor)) return no(cb, 'منعك القائد من استخدام الراديو.');
 
         const requestedChannel = payload && Object.prototype.hasOwnProperty.call(payload, 'channel')
           ? payload.channel
@@ -8485,6 +8533,7 @@ socket.on('member:saveIdentity', (payload, cb) => {
           );
         }
         if (actor.activeService !== true) return no(cb, 'يجب بدء المناوبة قبل تغيير قناة الراديو.');
+        if (isRadioBanned(actor)) return no(cb, 'منعك القائد من استخدام الراديو.');
 
         const resolvedChannel = resolveRadioChannel(payload?.channel);
         if (!resolvedChannel) return no(cb, 'أدخل اسم موجة صالحاً (حتى 43 حرفاً، دون محارف تحكم).');

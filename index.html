@@ -549,6 +549,20 @@
     .ptt-btn span { font-weight: 900; }
     .ptt-btn:active { transform: scale(.94) !important; background: #252d36 !important; }
 
+    .ptt-btn.is-pending { border-color: #e0a526 !important; }
+    .ptt-btn.is-live { border-color: #ff5a60 !important; background: radial-gradient(circle at 35% 30%, #a3262d, #35070a 70%) !important; box-shadow: 0 0 0 5px rgba(255,70,78,.22), 0 0 20px rgba(255,70,78,.55) !important; }
+    .radio-onair { margin-top: 6px; color: #ff6b70; font-weight: 800; font-size: .75rem; }
+    .radio-onair small { display: block; color: var(--text-dim); font-weight: 400; }
+    .radio-custom-row { display: grid; grid-template-columns: minmax(0,1fr) 112px; grid-template-rows: 1fr 1fr; gap: 7px; }
+    .radio-custom-row > button { min-height: 42px; padding: 6px 4px; line-height: 1.35; }
+    .radio-stop-btn { grid-column: 2; background: #6b1117 !important; border-color: #c2454d !important; }
+    .radio-stop-btn small { display: block; font-size: .45rem; direction: ltr; }
+    .radio-stop-btn:disabled { opacity: .45; cursor: default; }
+    .radio-mod { flex-basis: 100%; display: flex; gap: 6px; }
+    .radio-mod button { flex: 1; padding: 7px; border-radius: 5px; font-weight: 800; cursor: pointer; border: 1px solid; }
+    .radio-mod .kick { background: #1d1708; border-color: var(--primary-gold); color: var(--primary-gold); }
+    .radio-mod .ban { background: #6b1117; border-color: #c2454d; color: #fff; }
+    .radio-mod .unban { background: #0b1b26; border-color: var(--cyan-glow); color: var(--cyan-glow); }
     .radio-talk-hint { font-size: .68rem; color: var(--text-dim); line-height: 1.65; }
     .radio-talk-hint strong { color: var(--cyan-glow); }
 
@@ -2617,6 +2631,7 @@ body.ibp-mode{overflow:hidden;background:#05070b!important;color:#e7edf5}body.ib
           </div>
           <div id="radio-freq-display" class="radio-frequency">104.50</div>
           <div id="radio-status-text" class="radio-status"><i class="fa-solid fa-power-off"></i> الراديو متوقف</div>
+          <div id="radio-onair" class="radio-onair" role="status" hidden></div>
           <div id="radio-activity" class="radio-activity">قم بتشغيل الراديو للبدء</div>
         </div>
 
@@ -2628,9 +2643,10 @@ body.ibp-mode{overflow:hidden;background:#05070b!important;color:#e7edf5}body.ib
         </div>
 
         <div class="radio-section-title" style="justify-content:center;"><i class="fa-solid fa-user-shield"></i> موجة خاصة / مخصصة</div>
-        <div style="display:flex;gap:7px;align-items:center;justify-content:center;">
+        <div class="radio-custom-row">
           <input id="radio-custom-channel-input" type="text" maxlength="43" autocomplete="off" aria-label="اسم أو تردد الموجة الخاصة" placeholder="اكتب تردداً أو اسماً للموجة" onkeydown="if(event.key==='Enter') joinCustomRadioChannel()" style="flex:1;min-width:0;padding:10px 8px;background:#05080c;color:#e2e6eb;border:1px solid #596474;border-radius:5px;text-align:center;">
-          <button type="button" class="radio-send-btn" onclick="joinCustomRadioChannel()" style="white-space:nowrap;padding:9px 10px;">دخول الموجة</button>
+          <button type="button" class="radio-send-btn" onclick="joinCustomRadioChannel()">دخول الموجة</button>
+          <button type="button" id="radio-stop-btn" class="radio-send-btn radio-stop-btn" onclick="stopPTT()" disabled>إيقاف التسجيل الصوتي<small>STOP AUDIO TRANSMISSION</small></button>
         </div>
         <div style="margin-top:5px;text-align:center;color:var(--text-dim);font-size:.62rem;line-height:1.5;">استخدم رقماً أو اسماً حتى 43 حرفاً. الموجة غير مدرجة؛ شارك قيمتها مع من تريد. هذه موجة افتراضية داخل الموقع وليست تردداً فعلياً.</div>
 
@@ -2656,8 +2672,8 @@ body.ibp-mode{overflow:hidden;background:#05070b!important;color:#e7edf5}body.ib
 
           <div class="radio-section-title"><i class="fa-solid fa-bullhorn"></i> التحدث</div>
           <div class="radio-talk-row">
-            <button type="button" class="ptt-btn" onpointerdown="startPTT(event)" onpointerup="stopPTT(event)" onpointercancel="stopPTT(event)" onlostpointercapture="stopPTT(event)" oncontextmenu="return false" onkeydown="if(event.code==='Space'&&!event.repeat){event.preventDefault();startPTT(event)}" onkeyup="if(event.code==='Space'){event.preventDefault();stopPTT(event)}"><i class="fa-solid fa-microphone"></i><span>PTT</span></button>
-            <div class="radio-talk-hint"><strong>اضغط باستمرار</strong><br>للبث الصوتي التكتيكي<br><span id="radio-volume-label">الصوت: 100%</span></div>
+            <button type="button" id="radio-ptt-btn" class="ptt-btn" aria-pressed="false" onclick="togglePTT()" oncontextmenu="return false" onkeydown="if(event.repeat)event.preventDefault()"><i class="fa-solid fa-microphone"></i><span>PTT</span></button>
+            <div class="radio-talk-hint"><strong id="radio-ptt-hint">اضغط مرة للبث</strong><br>للبث الصوتي التكتيكي<br><span id="radio-volume-label">الصوت: 100%</span></div>
           </div>
 
           <div class="radio-section-title"><i class="fa-solid fa-keyboard"></i> رسالة نصية عبر الراديو</div>
@@ -4083,6 +4099,11 @@ body.ibp-mode{overflow:hidden;background:#05070b!important;color:#e7edf5}body.ib
         updateRadioVoiceStatus();
       });
       ciaSocket.on('radio:speaker', syncRadioSpeakerNotice);
+      ciaSocket.on('radio:admin:bans', renderRadioBans);
+      ciaSocket.on('radio:removed', function(data) {
+        if (radioPoweredOn) toggleRadioPower();
+        setRadioActivity((data && data.message) || 'أخرجك القائد من الموجة.', 0);
+      });
       ciaSocket.on('radio:admin:state', function(payload) {
         if (!isRadioLeadershipViewer()) {
           clearRadioLeadershipPanel();
@@ -7206,9 +7227,13 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
 
     function handleRadioVisibilityChange() {
       if (document.visibilityState === 'hidden') {
-        if (radioPTTHeld || radioPTTRequestPending || radioPTTActive) stopPTT();
+        if (radioPTTHeld || radioPTTRequestPending || radioPTTActive) {
+          stopPTT();
+          setRadioActivity('توقف البث لأنك غادرت الصفحة. اضغط PTT للبدء من جديد.', 0);
+        }
         return;
       }
+      syncRadioPTTUI();
       if (!currentUser || !radioPoweredOn || !ciaSocket) return;
       if (!ciaSocket.connected && !ciaSocket.active) handleRadioPageShow();
       else if (ciaSocket.connected && ciaSessionAuthenticated && !radioJoinConfirmed && !radioJoinPending) {
@@ -7309,7 +7334,6 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
     window.addEventListener('pageshow', handleRadioPageShow);
     window.addEventListener('online', handleRadioOnline);
     window.addEventListener('offline', handleRadioOffline);
-    window.addEventListener('blur', stopPTT);
     window.addEventListener('pointerup', handleRadioGlobalPointerUp, true);
     window.addEventListener('blackridge:logout', clearRadioSpeakingNotices);
     document.addEventListener('visibilitychange', handleRadioVisibilityChange);
@@ -7433,6 +7457,7 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
     }
 
     function clearRadioLeadershipPanel() {
+      renderRadioBans([]);
       const panel = document.getElementById('radio-leadership-panel');
       const list = document.getElementById('radio-leadership-channel-list');
       if (panel) panel.style.display = 'none';
@@ -7460,9 +7485,13 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
         const frequency = channel.frequency ? `<span style="color:var(--cyan-glow);font-family:monospace;">${esc(channel.frequency)} MHz</span>` : '';
         const memberList = members.length
           ? `<ul style="list-style:none;padding:0;margin:8px 0 0;display:grid;gap:5px;">${members.map(member => `
-              <li style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;background:#090d12;border:1px solid #273342;border-radius:4px;font-size:.69rem;">
+              <li style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 8px;background:#090d12;border:1px solid #273342;border-radius:4px;font-size:.69rem;">
                 <span><b style="color:var(--text-bright);">${esc(member.name || member.publicCode || 'عضو')}</b> <span style="color:var(--text-dim);">#${esc(member.publicCode || '—')} · ${esc(member.rank || '')}</span></span>
                 <span style="color:var(--green-status);white-space:nowrap;">${esc(member.connectionStatus || 'متصل')}${Number(member.connections) > 1 ? ` (${Number(member.connections)} أجهزة)` : ''}</span>
+                ${member.protected ? '' : `<span class="radio-mod">
+                  <button type="button" class="kick" data-radio-mod="kick" data-code="${esc(member.publicCode)}">طرد من الموجة</button>
+                  <button type="button" class="ban" data-radio-mod="ban" data-code="${esc(member.publicCode)}">منع من الراديو</button>
+                </span>`}
               </li>`).join('')}</ul>`
           : '<div style="margin-top:7px;color:var(--text-dim);font-size:.67rem;">لا يوجد أعضاء متصلون بهذه الموجة.</div>';
         const typeLabel = channel.type === 'custom' ? 'مخصصة / غير مدرجة' : 'رئيسية';
@@ -7505,6 +7534,9 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
         </article>`;
       }).join('');
 
+      list.querySelectorAll('[data-radio-mod]').forEach(button => {
+        button.addEventListener('click', () => moderateRadioMember(button.dataset.radioMod, button.dataset.code));
+      });
       list.querySelectorAll('[data-radio-access-mode]').forEach(button => {
         button.addEventListener('click', () => {
           sendRadioAdminMutation('radio:admin:set-access-mode', {
@@ -7535,6 +7567,39 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
             action: 'remove'
           });
         });
+      });
+    }
+
+    function moderateRadioMember(action, publicCode) {
+      const question = action === 'ban' ? 'منع هذا العضو من الراديو؟' : 'طرد هذا العضو من الموجة؟';
+      if (action !== 'unban' && !confirm(question)) return;
+      sendRadioAdminMutation('radio:admin:moderate', { action, publicCode });
+    }
+
+    function renderRadioBans(bans) {
+      const list = document.getElementById('radio-leadership-channel-list');
+      if (!list) return;
+      let box = document.getElementById('radio-admin-bans');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'radio-admin-bans';
+        list.after(box);
+      }
+      box.textContent = '';
+      (Array.isArray(bans) ? bans : []).forEach(ban => {
+        const row = document.createElement('div');
+        row.className = 'radio-mod';
+        row.style.cssText = 'align-items:center;margin-top:7px;font-size:.7rem;';
+        const label = document.createElement('span');
+        label.textContent = 'ممنوع: ' + (ban.name || ban.publicCode);
+        label.style.flex = '2';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'unban';
+        button.textContent = 'السماح';
+        button.onclick = () => moderateRadioMember('unban', ban.publicCode);
+        row.append(label, button);
+        box.appendChild(row);
       });
     }
 
@@ -7574,6 +7639,7 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
     }
 
     function stopRadioLocalStream() {
+      syncRadioPTTUI();
       const stream = radioLocalStream;
       radioLocalStream = null;
       if (!stream) return;
@@ -7581,6 +7647,7 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
     }
 
     function detachRadioLocalAudio() {
+      syncRadioPTTUI();
       const stream = radioLocalStream;
       radioLocalStream = null;
       if (!stream) return;
@@ -8115,6 +8182,67 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
       }
     }
 
+    let radioWakeLock = null;
+    let radioWakeLockPending = false;
+
+    function togglePTT() {
+      if (radioPTTHeld || radioPTTRequestPending || radioPTTActive) stopPTT();
+      else startPTT();
+    }
+
+    function syncRadioPTTUI() {
+      const live = radioPTTActive;
+      const busy = live || radioPTTHeld || radioPTTRequestPending;
+      const button = document.getElementById('radio-ptt-btn');
+      if (button) {
+        button.classList.toggle('is-live', live);
+        button.classList.toggle('is-pending', busy && !live);
+        button.setAttribute('aria-pressed', String(busy));
+      }
+      const stopButton = document.getElementById('radio-stop-btn');
+      if (stopButton) stopButton.disabled = !busy;
+      const hint = document.getElementById('radio-ptt-hint');
+      if (hint) hint.textContent = live ? 'البث نشط، اضغط للإيقاف' : busy ? 'جارٍ التشغيل...' : 'اضغط مرة للبث';
+      if (live) acquireRadioWakeLock();
+      else releaseRadioWakeLock();
+      renderRadioOnAir();
+    }
+
+    function renderRadioOnAir() {
+      const box = document.getElementById('radio-onair');
+      if (!box) return;
+      box.hidden = !radioPTTActive;
+      if (!radioPTTActive) return;
+      box.textContent = '🔴 البث الصوتي نشط: ' + ((currentUser && (currentUser.name || currentUser.publicCode)) || '');
+      const note = document.createElement('small');
+      note.textContent = radioWakeLock ? 'الميكروفون مفتوح، والشاشة محمية من الإطفاء' : 'الميكروفون مفتوح';
+      box.appendChild(note);
+    }
+
+    async function acquireRadioWakeLock() {
+      if (!navigator.wakeLock || radioWakeLock || radioWakeLockPending || !radioPTTActive || document.visibilityState !== 'visible') return;
+      radioWakeLockPending = true;
+      try {
+        const lock = await navigator.wakeLock.request('screen');
+        if (!radioPTTActive) { lock.release().catch(function() {}); return; }
+        radioWakeLock = lock;
+        lock.addEventListener('release', function() {
+          if (radioWakeLock === lock) { radioWakeLock = null; renderRadioOnAir(); }
+        });
+        renderRadioOnAir();
+      } catch (error) {
+        console.info('[BLACK RIDGE] Screen wake lock unavailable:', error && error.name);
+      } finally {
+        radioWakeLockPending = false;
+      }
+    }
+
+    function releaseRadioWakeLock() {
+      const lock = radioWakeLock;
+      radioWakeLock = null;
+      if (lock) lock.release().catch(function() {});
+    }
+
     async function startPTT(event) {
       if (event && typeof event.button === 'number' && event.button !== 0) return;
       if (event && event.pointerId !== undefined && radioPTTPointerId !== null && event.pointerId !== radioPTTPointerId) return;
@@ -8140,6 +8268,7 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
       radioPTTRequestPending = true;
       radioPTTServerRequestPending = false;
       radioPTTChannel = channel;
+      syncRadioPTTUI();
       setRadioActivity('اسمح باستخدام الميكروفون لبدء الإرسال...', 0);
       let stream;
       try {
@@ -8160,13 +8289,14 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
           radioPTTServerRequestPending = false;
           radioPTTChannel = '';
           radioPTTPointerId = null;
+          syncRadioPTTUI();
           setRadioActivity(error && error.name === 'NotAllowedError' ? 'لم يسمح المتصفح بالميكروفون. افتح إعدادات هذا الموقع واجعل الميكروفون «سماح»، ثم أعد تحميل الصفحة.' : 'تعذر الوصول إلى الميكروفون. تحقق من توصيله وأنه غير مستخدم من تطبيق آخر.', 7000);
         }
         return;
       }
       if (attempt !== radioPTTAttempt || !radioPTTHeld || !radioPoweredOn || channel !== radioChannel || !ciaSocket.connected) {
         stream.getTracks().forEach(track => track.stop());
-        if (attempt === radioPTTAttempt) { radioPTTRequestPending = false; radioPTTChannel = ''; }
+        if (attempt === radioPTTAttempt) { radioPTTHeld = false; radioPTTRequestPending = false; radioPTTChannel = ''; syncRadioPTTUI(); }
         return;
       }
       radioLocalStream = stream;
@@ -8196,11 +8326,11 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
       setRadioActivity('تم السماح بالميكروفون؛ جارٍ الاتصال بالقناة...', 0);
       stream.getAudioTracks().forEach(track => {
         track.enabled = false;
-        track.onended = () => { if (radioPTTActive) stopPTT(); };
+        track.onended = () => { if (radioPTTHeld) stopPTT(); };
         track.onmute = () => {
           if (!radioPTTActive) return;
           console.warn('[BLACK RIDGE] Radio microphone track became muted during PTT.');
-          setRadioActivity('مسار الميكروفون مكتوم أثناء الضغط؛ تحقق من إعدادات الجهاز أو إذنه.', 0);
+          setRadioActivity('مسار الميكروفون مكتوم أثناء البث؛ تحقق من إعدادات الجهاز أو إذنه.', 0);
         };
         track.onunmute = () => {
           if (radioPTTActive) console.info('[BLACK RIDGE] Radio microphone track is live.');
@@ -8237,6 +8367,7 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
           ciaSocket.emit('radio:ptt:stop', { channel }, function() {});
           if (attempt === radioPTTAttempt) {
             radioPTTHeld = false; radioPTTRequestPending = false; radioPTTActive = false; radioPTTChannel = '';
+            syncRadioPTTUI();
           }
           if (radioLocalStream === stream) radioLocalStream = null;
           stream.getTracks().forEach(track => { track.onended = null; track.stop(); });
@@ -8244,6 +8375,7 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
         }
         radioPTTRequestPending = false;
         radioPTTActive = true;
+        syncRadioPTTUI();
         radioPeersReceiving.clear();
         stream.getAudioTracks().forEach(track => { track.enabled = true; });
         console.info('[BLACK RIDGE] Radio stage: server accepted PTT and microphone track enabled.');
