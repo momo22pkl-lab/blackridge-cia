@@ -2789,6 +2789,7 @@ body.ibp-mode{overflow:hidden;background:#05070b!important;color:#e7edf5}body.ib
               <button class="sos-map-button" type="button" onclick="showPane('sos-history-map-view', null)"><i class="fa-solid fa-map-location-dot"></i> MAP</button>
             </div>
           </header>
+          <button type="button" class="sos-clear-all-btn" onclick="deleteAllSOSAlerts()" style="display:none;width:100%;padding:10px;margin-top:8px;margin-bottom:8px;background:#6b1117;color:#fff;border:1px solid #c2454d;border-radius:5px;font-weight:800;cursor:pointer;"><i class="fa-solid fa-trash"></i> حذف جميع بلاغات الاستغاثة</button>
           <div id="sos-alerts-list" class="sos-alert-list" aria-live="polite"><div class="sos-empty"><strong>LOADING S.O.S. REGISTER</strong><p>Connecting to the authorized server feed.</p></div></div>
         </section>
       </section>
@@ -2851,6 +2852,7 @@ body.ibp-mode{overflow:hidden;background:#05070b!important;color:#e7edf5}body.ib
           عرض جميع البلاغات
         </button>
 
+        <button type="button" class="sos-clear-all-btn" onclick="deleteAllSOSAlerts()" style="display:none;width:100%;padding:10px;margin-top:8px;background:#6b1117;color:#fff;border:1px solid #c2454d;border-radius:5px;font-weight:800;cursor:pointer;"><i class="fa-solid fa-trash"></i> حذف جميع بلاغات الاستغاثة</button>
         <div
           id="sos-history-map"
           style="
@@ -4169,6 +4171,12 @@ body.ibp-mode{overflow:hidden;background:#05070b!important;color:#e7edf5}body.ib
         if (data && currentSOSBannerId !== null && String(data.id) === currentSOSBannerId) dismissSOSBanner();
         renderSOSAlerts();
         if (document.getElementById('sos-alerts')?.classList.contains('active')) requestSOSAlerts(true);
+      });
+      ciaSocket.on('sos:cleared', function() {
+        sosAlerts = [];
+        dismissSOSBanner();
+        renderSOSAlerts();
+        if (window.renderSOSHistoryMarkers) window.renderSOSHistoryMarkers();
       });
       ciaSocket.on('sos:updated', function(alert) {
         if (alert && currentSOSBannerId !== null && String(alert.id) === currentSOSBannerId && !sosIsActive(alert)) dismissSOSBanner();
@@ -8968,6 +8976,7 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
       const boardCountEl=document.getElementById('sos-board-count');
       if(!list && !preview && !activeCountEl && !totalCountEl) return;
       const leadership=currentUser && ['CIA CHIEF','SUPREME COMMANDER','HIGH COMMANDER'].includes(normalizeRank(currentUser.rank));
+      document.querySelectorAll('.sos-clear-all-btn').forEach(button => { button.style.display = leadership ? 'block' : 'none'; });
       const rows=Array.isArray(sosAlerts)?sosAlerts:[];
       const activeRows=rows.filter(sosIsActive);
       if(countEl) countEl.textContent=String(activeRows.length);
@@ -9079,6 +9088,14 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
       ciaSocket.emit('sos:updateStatus',{id,status},function(result) {
         if(!result || !result.ok) { alert((result && result.message) || 'Unable to update the S.O.S. status.'); return; }
         requestSOSAlerts(true);
+      });
+    }
+
+    function deleteAllSOSAlerts() {
+      if (!ciaSocket || !ciaSocket.connected) return alert('لا يوجد اتصال بالخادم.');
+      if (!confirm('سيتم حذف جميع بلاغات الاستغاثة نهائياً. هل أنت متأكد؟')) return;
+      ciaSocket.emit('sos:deleteAll', {}, function(result) {
+        if (!result || !result.ok) alert((result && result.message) || 'تعذر حذف البلاغات.');
       });
     }
 
@@ -9759,6 +9776,7 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
     sosHistoryMarkers = {};
   }
 
+  window.renderSOSHistoryMarkers = renderSOSHistoryMarkers;
   function renderSOSHistoryMarkers() {
     if (!sosHistoryMap) return;
 
