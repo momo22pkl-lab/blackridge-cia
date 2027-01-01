@@ -2455,35 +2455,29 @@ function radioListenersOf(userId) {
   return ids;
 }
 
-async function banFromRadio(actor, source, term) {
-  const chief = isChief(actor) || isPrimaryChief(actor);
-  if (!chief) {
-    if (isRadioBanned(actor)) return;
-    if (!Array.isArray(state.cia_radio_bans)) state.cia_radio_bans = [];
-    state.cia_radio_bans.push({ userId: actor.id, publicCode: clean(actor.publicCode, 100), name: clean(actor.identity?.fullName || actor.name, 160) });
-    // Live voice only: recordings are blocked before anyone hears them.
+const voiceStrikeAt = new Map();
+
+// Same three-strike system as typed messages; the third strike separates the member.
+async function penalizeVoice(actor, text, detection, source) {
+  // Overlapping clips can hold the same word twice.
+  if (Date.now() - (voiceStrikeAt.get(actor.id) || 0) < 15000) return;
+  voiceStrikeAt.set(actor.id, Date.now());
+  const socketIds = [...io.sockets.sockets.values()].filter((t) => String(t.userId) === String(actor.id)).map((t) => t.id);
+  if (!isChief(actor) && !isPrimaryChief(actor)) {
     if (source === 'RADIO_VOICE') {
       for (const id of radioListenersOf(actor.id)) io.to(id).emit('radio:scramble');
     }
-    for (const target of io.sockets.sockets.values()) {
-      if (String(target.userId) !== String(actor.id)) continue;
-      releaseRadioTransmission(target.id);
-      removeRadioMember(target.id, false);
-      target.emit('radio:removed', { message: 'مُنعت من الراديو بسبب لفظ مسيء. القائد وحده يعيدك.' });
+    for (const id of socketIds) {
+      releaseRadioTransmission(id);
+      removeRadioMember(id, false);
+      io.to(id).emit('radio:removed', { message: 'قُطع بثك بسبب لفظ مسيء.' });
     }
   }
-  const incident = recordSecurityEvent({
-    actor,
-    target: actor,
-    action: chief ? 'PROFANITY_WARNING' : 'RADIO_BANNED',
-    type: 'PROFANITY',
-    level: chief ? 1 : 3,
-    reason: `${source}${chief ? ' // CHIEF_REPORT_ONLY' : ''}`,
-    status: 'REVIEW_REQUIRED',
-    profanityTerm: term || null
-  });
-  await notifySecurityLeadership(incident, { message: `بلاغ: لفظ مسيء على الراديو من #${clean(actor.publicCode, 100)}${chief ? ' (بلاغ فقط)' : '، وتم منعه من الراديو'}.` });
-  await saveState();
+  detection.matchedTerm = findMatchedProfanityTerm(text, detection);
+  const result = await recordModerationViolation(actor, detection, source);
+  if (result?.message && !result.separated) {
+    for (const id of socketIds) io.to(id).emit('chat:send:result', { ok: false, message: result.message });
+  }
   emitState();
   emitRadioAdminState();
 }
@@ -2493,7 +2487,7 @@ async function screenRadioVoice(actor, audio, mimeType, source = 'RADIO_VOICE') 
   const text = await voiceGuard.transcribe(audio, mimeType);
   const detection = inspectMessage(text, profanityTerms());
   if (!detection || !isProfanityDetection(detection)) return false;
-  await banFromRadio(actor, source, findMatchedProfanityTerm(text, detection));
+  await penalizeVoice(actor, text, detection, source);
   return true;
 }
 
@@ -2510,8 +2504,9 @@ io.on('connection', (socket) => {
     if (!hit) return next();
     const channel = event.toUpperCase();
     Promise.resolve(moderateOutgoingText(actor, hit, channel))
-      .then(async (result) => {
-        if (actor && /^V?RADIO/.test(channel) && !isChief(actor) && !isPrimaryChief(actor)) await banFromRadio(actor, channel);
+      .then((result) => {
+        // The radio screen sends text without a reply handler, so push the warning.
+        if (/^RADIO/.test(channel) && result?.message && !result.separated) socket.emit('chat:send:result', { ok: false, message: result.message });
         no(cb, result?.message || 'تم حظر النص بواسطة مركز الأمن.');
       })
       .catch((error) => { console.error('[TEXT GUARD]', error.message); no(cb, 'تعذر إرسال النص.'); });

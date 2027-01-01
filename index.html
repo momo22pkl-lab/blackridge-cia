@@ -2632,6 +2632,7 @@ body.ibp-mode{overflow:hidden;background:#05070b!important;color:#e7edf5}body.ib
           <div id="radio-freq-display" class="radio-frequency">104.50</div>
           <div id="radio-status-text" class="radio-status"><i class="fa-solid fa-power-off"></i> الراديو متوقف</div>
           <div id="radio-onair" class="radio-onair" role="status" hidden></div>
+          <button type="button" id="radio-manage-btn" class="radio-send-btn" style="display:none;margin:8px auto 0;border-color:var(--primary-gold);color:var(--primary-gold);" onclick="document.getElementById('radio-leadership-panel').scrollIntoView({behavior:'smooth'})">إدارة أعضاء الراديو (طرد / منع)</button>
           <div id="radio-activity" class="radio-activity">قم بتشغيل الراديو للبدء</div>
         </div>
 
@@ -7458,6 +7459,8 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
     }
 
     function clearRadioLeadershipPanel() {
+      const manage = document.getElementById('radio-manage-btn');
+      if (manage) manage.style.display = 'none';
       renderRadioBans([]);
       const panel = document.getElementById('radio-leadership-panel');
       const list = document.getElementById('radio-leadership-channel-list');
@@ -7625,6 +7628,8 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
       const panel = document.getElementById('radio-leadership-panel');
       const list = document.getElementById('radio-leadership-channel-list');
       if (panel) panel.style.display = 'block';
+      const manage = document.getElementById('radio-manage-btn');
+      if (manage) manage.style.display = 'block';
       if (list) list.innerHTML = '<div class="radio-empty">جارٍ تحميل حالة الموجات...</div>';
       ciaSocket.emit('radio:admin:subscribe', {}, function(result) {
         if (!isRadioLeadershipViewer()) {
