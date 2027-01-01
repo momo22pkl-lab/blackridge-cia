@@ -9,16 +9,13 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 const notificationsCss = fs.readFileSync(path.join(__dirname, '..', 'notifications.css'), 'utf8');
 
-test('PTT is bound to touch-friendly pointer release, cancellation, focus loss, and keyboard release', () => {
+test('PTT is a tap toggle with a separate stop button', () => {
   const button = html.match(/<button[^>]*class="ptt-btn"[^>]*>/);
   assert.ok(button, 'PTT button exists');
-  for (const event of ['onpointerdown="startPTT(event)"', 'onpointerup="stopPTT(event)"', 'onpointercancel="stopPTT(event)"', 'onlostpointercapture="stopPTT(event)"']) {
-    assert.ok(button[0].includes(event), `PTT button must handle ${event}`);
-  }
-  assert.match(button[0], /onkeydown="[^"]*event\.repeat[^"]*startPTT\(event\)/);
-  assert.match(button[0], /onkeyup="[^"]*stopPTT\(event\)/);
-  assert.match(html, /window\.addEventListener\('blur', stopPTT\)/);
-  assert.match(html, /window\.addEventListener\('pointerup', handleRadioGlobalPointerUp, true\)/);
+  assert.match(button[0], /onclick="togglePTT\(\)"/);
+  assert.doesNotMatch(button[0], /onpointer|onkeyup/);
+  assert.match(html, /id="radio-stop-btn"[^>]*onclick="stopPTT\(\)"/);
+  assert.doesNotMatch(html, /addEventListener\('blur', stopPTT\)/);
   assert.match(html, /\.ptt-btn[\s\S]*?touch-action:\s*none/);
 });
 
