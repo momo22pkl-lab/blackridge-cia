@@ -2408,6 +2408,8 @@ const permissionCenter = createPermissionCenter({
 });
 permissionCenter.route(app);
 
+// One connection listener per feature; Node warns above 10 by default.
+io.sockets.setMaxListeners(20);
 const voiceGuard = require('./radio-voice-guard');
 console.log(`[VOICE GUARD] ${voiceGuard.enabled() ? 'enabled' : 'DISABLED: set STT_API_KEY'}`);
 
