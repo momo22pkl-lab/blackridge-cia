@@ -9167,6 +9167,21 @@ socket.on('member:saveIdentity', (payload, cb) => {
        SOS — DELETE
     ===================================================== */
 
+    socket.on('sos:deleteAll', (payload, cb) => {
+      const actor = requireSocketUser(socket);
+      if (!actor) return no(cb, 'يجب تسجيل الدخول.');
+      if (!(isChief(actor) || isSenior(actor) || isHighCommander(actor))) {
+        return no(cb, 'حذف جميع بلاغات الاستغاثة متاح للرتب القيادية فقط.');
+      }
+      const count = state.cia_sos.length;
+      state.cia_sos = [];
+      addAuditLog('حذف جميع بلاغات S.O.S', actor, null, `تم حذف ${count} بلاغ.`);
+      saveState();
+      emitState();
+      io.emit('sos:cleared');
+      return ok(cb, count);
+    });
+
     socket.on(
       'sos:delete',
       (payload, cb) => {
