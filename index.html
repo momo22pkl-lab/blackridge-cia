@@ -4100,6 +4100,7 @@ body.ibp-mode{overflow:hidden;background:#05070b!important;color:#e7edf5}body.ib
       });
       ciaSocket.on('radio:speaker', syncRadioSpeakerNotice);
       ciaSocket.on('radio:admin:bans', renderRadioBans);
+      ciaSocket.on('radio:scramble', playRadioScramble);
       ciaSocket.on('radio:removed', function(data) {
         if (radioPoweredOn) toggleRadioPower();
         setRadioActivity((data && data.message) || 'أخرجك القائد من الموجة.', 0);
@@ -8206,6 +8207,49 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
       if (live) acquireRadioWakeLock();
       else releaseRadioWakeLock();
       renderRadioOnAir();
+      if (live && radioLocalStream && radioVoiceCheckStream !== radioLocalStream) {
+        radioVoiceCheckStream = radioLocalStream;
+        recordRadioVoiceSegment(radioLocalStream);
+      }
+    }
+
+    let radioVoiceCheckStream = null;
+    let radioScrambleContext = null;
+
+    function playRadioScramble() {
+      const Context = window.AudioContext || window.webkitAudioContext;
+      if (!Context || !radioPoweredOn) return;
+      const context = radioScrambleContext || (radioScrambleContext = new Context());
+      context.resume().catch(function() {});
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = 'square';
+      gain.gain.value = 0.15;
+      const start = context.currentTime;
+      for (let step = 0; step < 40; step++) {
+        oscillator.frequency.setValueAtTime(400 + Math.random() * 2200, start + step * 0.05);
+      }
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start(start);
+      oscillator.stop(start + 2);
+      setRadioActivity('🔒 بث مشفّر: قُطع المتحدث بسبب لفظ مسيء.', 4000);
+    }
+
+    // 8 s clips starting every 7 s, so a word on the boundary is not lost.
+    function recordRadioVoiceSegment(stream) {
+      if (!radioPTTActive || radioLocalStream !== stream || !window.MediaRecorder) return;
+      const recorder = new MediaRecorder(stream, { audioBitsPerSecond: 24000 });
+      const parts = [];
+      recorder.ondataavailable = event => { if (event.data.size) parts.push(event.data); };
+      recorder.onstop = async () => {
+        if (!parts.length || !ciaSocket) return;
+        const blob = new Blob(parts, { type: recorder.mimeType });
+        ciaSocket.emit('radio:voice:check', { audio: await blob.arrayBuffer(), mimeType: recorder.mimeType });
+      };
+      recorder.start();
+      setTimeout(() => recordRadioVoiceSegment(stream), 7000);
+      setTimeout(() => { if (recorder.state !== 'inactive') recorder.stop(); }, 8000);
     }
 
     function renderRadioOnAir() {
@@ -8216,6 +8260,7 @@ function renderIBPWorkspace() {const root=document.getElementById('ibp-command-c
       box.textContent = '🔴 البث الصوتي نشط: ' + ((currentUser && (currentUser.name || currentUser.publicCode)) || '');
       const note = document.createElement('small');
       note.textContent = radioWakeLock ? 'الميكروفون مفتوح، والشاشة محمية من الإطفاء' : 'الميكروفون مفتوح';
+      note.textContent += '. صوتك قد يُفحص آلياً ضد الألفاظ المسيئة';
       box.appendChild(note);
     }
 
